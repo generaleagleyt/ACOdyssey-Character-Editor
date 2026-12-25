@@ -1,0 +1,192 @@
+; Character Editor skins: "<look file id> <name>" per line, under [Kassandra], [Alexios] or [Both] (whose list
+; in the Mod Menu it is in, in this order); "# <text>" = a heading of the list (a divider in the Mod Menu).
+; Made by tools\make_game_skins.py: the game's own characters
+; (named ones first, then the others, each sorted by name), then each DLC's characters in a part of their own
+; (named ones first again).
+; The Fate of Atlantis characters are copies Character Editor makes from the player's own DLC files (DlcSkins.txt).
+
+[Kassandra]
+# Named characters
+1ABE27E90D0 Aletheia (hologram)
+168E9A38E84 Anthousa
+1385DF5FE94 Aspasia
+1825AF681BA Deimos
+1B9DBE0E848 Kyra
+172046108D0 Layla Hassan
+1521DE39DAD Medusa
+1587149929D Myrrine
+1BA945B9AB7 Praxilla
+180BD80886E Victoria Bibeau
+143B83198D5 Xenia
+# Others
+15A8EEF74C3 Amazon
+1BA94577645 Athenian woman
+18083D423C0 Courtesan
+17572BAFB24 Cultist
+16A92496F51 Elder
+16699036287 Greek woman
+166990363EF Greek woman (poor)
+166990332D2 Greek woman (rich)
+16021B314D4 Huntress
+171F849E3E9 Mercenary
+171F84DF7A8 Mercenary (strong)
+148E277A965 Nurse
+18031D0011E Order duelist
+183D033E948 Plague victim
+148E2778780 Street vendor
+148E275DEA7 Worker
+# Fate of Atlantis
+ACE040046A Aegea
+ACE0400463 Atalanta
+ACE04002C4 Hekate
+ACE0400471 Iphigenia
+ACE0400687 Juno
+ACE0400560 Kassandra (lab experiment)
+1AAEFB2A270 Persephone
+ACE04004E3 Surviving lady
+ACE04005A1 Duelist
+ACE04003BE Elysian elder
+ACE04006BF Isu athlete
+ACE0400489 Isu noble
+ACE0400724 Isu scientist
+ACE0400249 Isu shrinker
+ACE0400437 Mercenary (Fate of Atlantis)
+ACE0400447 Mercenary (strong, Fate of Atlantis)
+
+[Alexios]
+# Named characters
+1437B23DF51 Alkibiades
+17369A612AD Anaxagoras
+171DA2EE3F4 Archidamos
+140D14FC5B2 Aristophanes
+183D031600A Artaxerxes
+1437B23A29D Barnabas
+1B9DBE40974 Blacksmith
+1424C943193 Brasidas
+1825AF67991 Deimos
+1437B23A21F Demokritos
+15B79783713 Empedokles
+1437B2388CA Euripides
+1B9DBE3395F Fake Minotaur
+1437B239555 Hermippos
+1437B23A1E0 Herodotos
+1437B23A25E Hippokrates
+1548C4DBF1A Kleon
+1527D794ED6 Leonidas
+15500926487 Nikolaos
+1781474131E Otso
+1B47344EBF5 Otso Berg
+15B4CA7B51F Parrhasios
+14190DDCE36 Perikles
+1437B23AED9 Pheidias
+1437B239594 Protagoras
+1525EFF2812 Pythagoras
+7C19CA9DEE Sokrates
+1437B23888B Sophokles
+155009B3114 Thoukydides
+1437B238909 Thrasymachos
+# Others
+1ABE271F220 Abstergo soldier
+13CDD7583A5 Athenian archer
+1301DF50B29 Athenian brute
+13631408A4D Athenian commander
+1BA94580BB7 Athenian guard
+12A58581588 Athenian heavy soldier
+1BA94593037 Athenian man
+13631428758 Athenian marksman
+1352831EAB5 Athenian soldier
+183D033552C Athlete
+158D3A730E8 Bandit
+14F6F8620FD Bandit brute
+143F4B1F646 Bandit leader
+148E2780250 Beggar
+17923DB246E Bounty sponsor
+148C69BBF0F Butcher
+17572BAFB38 Cultist
+1769DB298EB Cultist (big)
+14878BD0F54 Cultist (hidden)
+148E275A9ED Docker
+16310BC5A0A Elder brute
+163A945E42F Elder priest
+148E27598BE Farmer
+148C69C27A4 Foreigner
+18313ED5B3D Fort captain
+1663C991F0C Greek archer
+1BA94592E65 Greek brute
+1663C99DA05 Greek brute (big)
+1669902FEB5 Greek man
+16699032F30 Greek man (poor)
+1669901B043 Greek man (rich)
+1661CEC67F7 Greek soldier
+1255B760D99 Leader
+142E10FFD41 Mercenary
+164ED453C19 Mercenary (big)
+148C69AEE8B Merchant
+148C69B7AA1 Musician
+1657F9330CD Order guard
+17FD5A6BAED Order protector
+15728B4A66E Persian heavy soldier
+15728B3F1FD Persian soldier
+148C696532A Philosopher
+183D033E58E Plague victim
+148C69BF32E Priest
+14F6F81DD04 Punisher
+131E488F9E8 Rogue
+180200BD405 Sailor
+182E5E7BE0D Ship captain
+148C69C1676 Smith
+15728B76D6F Spartan berserker
+1418CF25E86 Spartan brute
+136314F65CD Spartan commander
+1402CAD1EDB Spartan heavy soldier
+14146382C6E Spartan soldier
+1BA9458F359 Spartan warrior
+182E5E781CC Spy
+148C69C045C Street vendor
+1611FE7BC23 Trapper
+148E2795E81 Traveller
+148E274AD96 Worker
+# Legacy of the First Blade
+19068778D0F Amorges
+18E369B513C Darius
+18EDF9EDB34 Xerxes
+19C5A904F21 Persian brute
+18F5C8B11EF Persian elite soldier
+19BFAECD8A5 Persian marksman
+# Fate of Atlantis
+ACE0400388 Adonis
+ACE040068F Aita
+ACE040055B Alexios (lab experiment)
+ACE0400609 Ampheres
+ACE04005FB Atlas
+ACE0400610 Azaes
+ACE04004A5 Charon
+ACE04004D1 Elpenor (undead)
+ACE0400602 Gadiros
+1B31954A9D9 Hades
+ACE04002E3 Hermes
+ACE040028A Isu Sentinel
+ACE0400527 Berserker
+ACE040039E Elysian elder
+ACE04006A7 Isu athlete
+ACE0400581 Isu commander
+ACE0400264 Isu guardian
+ACE0400488 Isu noble
+ACE04006E5 Isu polemarch 1
+ACE04006EC Isu polemarch 2
+ACE04006F3 Isu polemarch 3
+ACE04006FA Isu polemarch 4
+ACE0400701 Isu polemarch 5
+ACE040070C Isu scientist
+ACE040022C Isu soldier
+ACE04002F0 Liberated brute
+ACE040033E Liberated civilian
+ACE0400328 Liberated heavy soldier
+ACE0400564 Liberated Isu guardian
+ACE04004EF Liberated Isu soldier
+ACE040030C Liberated soldier
+ACE0400542 Marksman
+ACE0400440 Mercenary (big, Fate of Atlantis)
+ACE0400413 Mercenary (Fate of Atlantis)
+ACE04005BC Priest (cult)
+ACE04000FD Sailor (unique)
