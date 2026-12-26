@@ -1,7 +1,17 @@
 # Character Editor
 
+Introducing a Character Editor for Odyssey. Swap between Alexios and Kassandra while playing. Wear NPC skins and modify them. Enable "Custom Alexios" and "Custom Kassandra" to create your own main characters instead. Change their hair style, hair color, eyes, height and build.
+
+Use body sliders to create your own body presets with working physics. Configure the physics to your liking. Save your favorite presets and export them if you want to share them.
+
+Customize your default dress or remove it completely. Change its model and colors. 
+
+**For players: released on Nexus: [Character Editor](https://www.nexusmods.com/assassinscreedodyssey/mods/538)**
+
+## Features
+
 Change Kassandra's and Alexios's appearance in **Assassin's Creed Odyssey (Steam, version 1.5.6)** while the game is
-running, using the **ACO Mod Menu**. You can:
+running, using the **Mod Menu**. You can:
 
 - Use another character's appearance as a skin, including a version that displays the currently equipped armour.
 - Edit the face, hair, eyes, skin, and body on the Look page, with a close-up camera for detailed adjustments.
@@ -15,7 +25,7 @@ gear-compatible skins, and fitted armour are assembled into a data file belongin
 Each save can retain its own appearance settings.
 
 Character Editor is an `.asi` plugin for **Ultimate ASI Loader**. Its settings are stored in
-`plugins\CharacterEditor.ini` and can be changed while the game is running through the ACO Mod Menu, if installed.
+`plugins\CharacterEditor.ini` and can be changed while the game is running through the Mod Menu, if installed.
 Players should download the release archive from Nexus Mods; this GitHub repository contains the source code.
 
 ## Switching between heroes
@@ -56,7 +66,7 @@ the hero's own look record back.
 The skins are listed in `plugins\CharacterEditor\Skins.txt`, one `<look file id in hex> <name>` per line, under
 `[Kassandra]`, `[Alexios]` or `[Both]` (lines before any section are for both): each hero's list holds that hero's
 skins in file order, and a name is made unique within each hero's list (`Name (2)`). A `# <text>` line is a heading
-of its section's heroes' lists (ACO Mod Menu 1.1.0 draws it as a divider; it takes no number, and a heading with none
+of its section's heroes' lists (Mod Menu 1.1.0 draws it as a divider; it takes no number, and a heading with none
 of a hero's skins under it is left out of that hero's list); a skin's name may not start with `#`. `tools\make_game_skins.py` writes
 the list: the game's own characters (women for Kassandra, men for Alexios; named characters first, then the others,
 each sorted by name) from the game's file index, then each DLC's characters in a part of their own ("Legacy of the
