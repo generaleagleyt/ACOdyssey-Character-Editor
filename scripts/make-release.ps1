@@ -7,7 +7,7 @@
 #     plugins\CharacterEditor\Look.txt            (the Look page's options and each skin's tag lists: tools\make_look_data.py)
 #     plugins\CharacterEditor\ArmourFit.txt       (the armour fit list: tools\retie\make_fit_recipe.py)
 #     plugins\CharacterEditor\BodyPresets\*.ini  (the body presets that come with the mod: data\CharacterEditor\BodyPresets)
-#     README.txt                        (release\README.txt)
+# No README.txt: the player's readme is the mod's Nexus description (dist\Nexus-description.txt).
 #     THIRD-PARTY-LICENSES.txt
 # Run after building: cmake --build build --config Release
 $ErrorActionPreference = "Stop"
@@ -36,7 +36,6 @@ $presetSrc = Join-Path $root "data\CharacterEditor\BodyPresets"
 if (-not (Get-ChildItem $presetSrc -Filter *.ini -ErrorAction SilentlyContinue)) { throw "No body presets in $presetSrc" }
 $presetDir = New-Item -ItemType Directory -Force (Join-Path $skinsDir "BodyPresets")
 Copy-Item (Join-Path $presetSrc "*.ini") $presetDir
-Copy-Item (Join-Path $root "release\README.txt") $stage
 
 # The licences of the two libraries built into CharacterEditor.asi (their notices must ship with the plugin).
 $kit = if (Test-Path (Join-Path (Split-Path $root -Parent) "ACO Mod Kit\kit.cmake")) { Join-Path (Split-Path $root -Parent) "ACO Mod Kit" } else { Join-Path $root "kit" }
