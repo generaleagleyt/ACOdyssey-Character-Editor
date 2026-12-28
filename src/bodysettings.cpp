@@ -57,6 +57,8 @@ constexpr wchar_t kDefaultIni[] =
     L"; ButtThighs: with ButtCheeksOnly=1, how much the thighs bounce along, compared with the cheeks (0.15 = 15%).\r\n"
     L"; SizeWeight: bigger = heavier: 1 = a part made bigger by its shape slider swings slower and further, 0 = no.\r\n"
     L"; BreastsInArmour: how much the breasts bounce while a chest armour covers them: 1 = as without, 0 = not at all.\r\n"
+    L"; On=0 turns all the bounce off (to compare); the values stay as they are.\r\n"
+    L"On=1\r\n"
     L"Breasts=1.5\r\n"
     L"BreastFirmness=1\r\n"
     L"BreastSettling=0.3\r\n"
@@ -90,6 +92,7 @@ constexpr wchar_t kDefaultIni[] =
     L"BreastShape=0\r\n"
     L"\r\n"
     L"[AlexiosBounce]\r\n"
+    L"On=1\r\n"
     L"Breasts=1\r\n"
     L"BreastFirmness=1\r\n"
     L"BreastSettling=0.4\r\n"
@@ -212,7 +215,7 @@ constexpr const wchar_t* kHeroWord[3] = {L"", L"Alexios", L"Kassandra"};
 
 enum class Kind { Bool, Whole, Number };
 // Where a value goes in Settings (index = the slider's or the bounce group's place).
-enum class Field { Preset, EveryWoman, SkirtsFollow, FitArmour, ShapesOn, Shape, BreastRound, Bounce, Firmness, Settling, ButtCheeksOnly, ButtThighs, UpDown, Sideways, SizeWeight, InArmour };
+enum class Field { Preset, EveryWoman, SkirtsFollow, FitArmour, ShapesOn, BounceOn, Shape, BreastRound, Bounce, Firmness, Settling, ButtCheeksOnly, ButtThighs, UpDown, Sideways, SizeWeight, InArmour };
 struct Setting {
     const wchar_t* section;
     const wchar_t* key;
@@ -246,6 +249,7 @@ constexpr HeroKey kHeroKeys[] = {
     {true, L"Waist", Kind::Number, kShapeMin, kShapeMax, Field::Shape, shapes::Waist, true},
     {true, L"Hips", Kind::Number, kShapeMin, kShapeMax, Field::Shape, shapes::Hips, true},
     {true, L"BreastShape", Kind::Number, 0, 1, Field::BreastRound, 0, true},
+    {false, L"On", Kind::Bool, 0, 1, Field::BounceOn, 0, false},
     {false, L"Breasts", Kind::Number, 0, kBounceMax, Field::Bounce, bounce::Breasts, true},
     {false, L"BreastFirmness", Kind::Number, kFirmnessMin, kFirmnessMax, Field::Firmness, bounce::Breasts, true},
     {false, L"BreastSettling", Kind::Number, kSettlingMin, kSettlingMax, Field::Settling, bounce::Breasts, true},
@@ -510,6 +514,7 @@ BodySettings Load(const std::wstring& path) {
             case Field::SkirtsFollow: c.skirtsFollow = fv; break;
             case Field::FitArmour: break;  // read at start by dlcskins (the forge is made then)
             case Field::ShapesOn: hs.shapesOn = v != 0; break;
+            case Field::BounceOn: hs.bounce.on = v != 0; break;
             case Field::Shape: hs.shapes[s.index] = fv; break;
             case Field::BreastRound: hs.breastRound = fv; break;
             case Field::Bounce: hs.bounce.strength[s.index] = fv; break;

@@ -16,9 +16,10 @@
 #include <unordered_set>
 
 #include "armourfit.h"
+#include "forgeio.h"
 
 namespace dlcforge {
-namespace {
+namespace io {
 
 // ---- The forge layout ---------------------------
 constexpr char kOfficialKey[] = "datapc_patch_01.forge";  // the game's own patch: the header and GlobalMetaFile
@@ -30,27 +31,21 @@ constexpr size_t kHeaderEnd = 0x41A;     // bytes 0..0x41A are the same in every
 constexpr size_t kTableAt = 0x446;       // our file table (one), then the index
 constexpr size_t kIndexAt = 0x476;       // n x (u64 offset, u64 id, u32 size)
 constexpr size_t kIndexRow = 20;
-constexpr size_t kNameEntry = 0xC0;      // one name entry per file
 // A name entry's +4..+0B is a key of the file's own: no two of the game's files share one. A copy that kept its
 // original's key took the original's place for the live hero when it was a gear-system table (test 35: copies of
 // ArmorItems_Selector and the chain under it; the player's character handle never came). Every copy gets its own:
 // FNV-1a 64 of kKeySalt + its id (u64 little-endian), as tools\build_dlc_forge.py does.
-constexpr size_t kNameKeyAt = 4;
 constexpr char kKeySalt[] = "HeroSwitch";  // the development name, kept: every DLC skin's id comes from it (tools/build_dlc_forge.py)
 // An own line's copy (the gear skins') is also renamed: kOwnPrefix + the game's name, cut to the name field (test 37:
 // own keys alone did not help; the game may find the gear system's tables by name). DLC copies keep their names.
-constexpr size_t kNameAt = 0x2C, kNameEnd = 0xAC;
 constexpr char kOwnPrefix[] = "HS_";
 constexpr char kMarkerName[] = "CharacterEditor_Forge";  // the marker record's name (kMarkerId)
 constexpr unsigned kMaxFitThreads = 8;  // the armour fit's threads, at most
 constexpr size_t kDataAlign = 0x10;
 constexpr int kMaxTables = 100000;       // file tables followed per forge, at most
-constexpr uint64_t kMetaFile = 0x10;     // GlobalMetaFile
-constexpr uint64_t kPrefetch = 0x91;     // PrefetchingFileInfos: what the game loads with each record
 
 // A stored data file: blocks of magic, 7 bytes of fields (+2 = compression), u32 chunk count, per chunk (u32 raw,
 // u32 packed), then per chunk u32 checksum + packed bytes (forge_read.py).
-constexpr uint64_t kBlockMagic = 0x1004FA9957FBAA33ull;
 constexpr size_t kBlockHead = 19;
 constexpr size_t kMinBlock = 27;
 constexpr int kLz4 = 4, kLzo1x = 0, kFirstOodle = 5;  // compression kinds; 1-3: not seen in the game (refused)
@@ -63,12 +58,10 @@ constexpr size_t kPrefetchBlockRaw = 0x10000;
 constexpr uint32_t kPrefetchSizeExtra = 0x20;
 constexpr uint8_t kDepTail[3] = {0x01, 0x00, 0x00};
 
-constexpr size_t kReadPiece = 64u << 20;
 constexpr size_t kMaxFailureLines = 40;      // per kind, in the report
-
-struct Fail {
-    std::string why;
-};
+constexpr char kSharedGroupKey[] = "datapc_sharedgroup_00.forge";  // the mod skins' name entries come from these
+constexpr char kGreeceKey[] = "datapc_acd_greece_dx11.forge";
+constexpr wchar_t kSpillSuffix[] = L".mods";  // next to the new forge: the mod skins' files until it is written
 
 // ---- Small helpers --------------------------------------------------------------------------------------------------
 std::string Narrow(const std::wstring& w) {
@@ -115,57 +108,7 @@ uint32_t Adler0(const uint8_t* p, size_t n) {
     return (b << 16) | a;
 }
 
-class File {
-public:
-    explicit File(const std::wstring& path) {
-        h_ = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-                         FILE_ATTRIBUTE_NORMAL, nullptr);
-        LARGE_INTEGER s{};
-        if (h_ != INVALID_HANDLE_VALUE && GetFileSizeEx(h_, &s)) size_ = static_cast<uint64_t>(s.QuadPart);
-    }
-    ~File() {
-        if (h_ != INVALID_HANDLE_VALUE) CloseHandle(h_);
-    }
-    File(const File&) = delete;
-    File& operator=(const File&) = delete;
-    bool Ok() const { return h_ != INVALID_HANDLE_VALUE; }
-    uint64_t Size() const { return size_; }
-    bool Read(uint64_t at, size_t n, uint8_t* out) const {
-        if (at > size_ || n > size_ - at) return false;
-        while (n) {
-            const DWORD piece = static_cast<DWORD>(n < kReadPiece ? n : kReadPiece);
-            OVERLAPPED o{};
-            o.Offset = static_cast<DWORD>(at);
-            o.OffsetHigh = static_cast<DWORD>(at >> 32);
-            DWORD got = 0;
-            if (!ReadFile(h_, out, piece, &got, &o) || got != piece) return false;
-            at += piece;
-            out += piece;
-            n -= piece;
-        }
-        return true;
-    }
-    bool Read(uint64_t at, size_t n, std::vector<uint8_t>& out) const {
-        out.resize(n);
-        return Read(at, n, out.data());
-    }
-    template <class T>
-    bool Get(uint64_t at, T& v) const {
-        return Read(at, sizeof v, reinterpret_cast<uint8_t*>(&v));
-    }
-
-private:
-    HANDLE h_ = INVALID_HANDLE_VALUE;
-    uint64_t size_ = 0;
-};
-
 // ---- The index (forge_index.read_index; make_preload_forge.entries) ------------------------------------------------
-struct IndexRow {
-    uint64_t id = 0;
-    int64_t at = 0;
-    uint32_t size = 0;
-    uint64_t nameAt = 0;  // where its name entry is
-};
 bool ReadIndex(const File& f, std::vector<IndexRow>& rows) {
     rows.clear();
     char magic[8];
@@ -340,15 +283,6 @@ void Lz4(const uint8_t* src, size_t n, size_t outLen, std::vector<uint8_t>& out)
     if (out.size() != outLen) throw Fail{"LZ4: gave " + std::to_string(out.size()) + " bytes, not " + std::to_string(outLen)};
 }
 
-struct Chunk {
-    uint32_t raw = 0, packed = 0, check = 0;
-    size_t at = 0;  // its stored bytes in the file's buffer
-};
-struct Block {
-    size_t start = 0, end = 0;  // in the file's buffer
-    uint8_t fields[7] = {};     // bytes 8..14; [2] = compression
-    std::vector<Chunk> chunks;
-};
 // The blocks of a stored data file (make_skins_forge.parse_tail); the bytes after them (end of the last) are its tail.
 void ParseBlocks(const std::vector<uint8_t>& buf, std::vector<Block>& blocks) {
     blocks.clear();
@@ -402,18 +336,12 @@ void Unpack(const std::wstring& game, const std::vector<uint8_t>& buf, const Blo
 }
 
 // ---- The id rewrite (make_skins_forge.reid_many) --------------------------------------------------------------------
-struct Mapping {
-    std::unordered_map<uint64_t, uint64_t> to;
-    uint64_t low = ~0ull, high = 0;
-};
-// A change to a record's last block (decoded), in place: true = done, [at, at + len) = the bytes it may have changed.
-using Edit = std::function<bool(std::vector<uint8_t>& last, size_t& at, size_t& len)>;
 // The stored file with every 8-byte occurrence of each mapped id replaced, in one pass, and `edit` (if any) made to its
 // last block; chunks that change are stored uncompressed (every chunk an edit's range overlaps, as
 // tools\retie\build_retie_forge.py), the rest copied, the tail kept. counts: occurrences per old id. head: block 0 as
 // rewritten. An id found inside an edit's range is not an id (it is in the edited data) and is left as it is.
 void Reid(const std::wstring& game, const std::vector<uint8_t>& buf, const Mapping& map, std::vector<uint8_t>& out,
-          std::unordered_map<uint64_t, uint32_t>& counts, std::vector<uint8_t>& head, const Edit* edit = nullptr) {
+          std::unordered_map<uint64_t, uint32_t>& counts, std::vector<uint8_t>& head, const Edit* edit) {
     std::vector<Block> blocks;
     ParseBlocks(buf, blocks);
     out.clear();
@@ -486,7 +414,6 @@ void Reid(const std::wstring& game, const std::vector<uint8_t>& buf, const Mappi
 }
 
 // ---- The load table (prefetch.py) -------------------------------------------------------------------------------------
-using Table = std::map<uint64_t, std::vector<uint8_t>>;  // file id -> its entry's bytes (sorted: the table's order)
 
 void ReadTable(const std::vector<uint8_t>& buf, Table& out) {
     out.clear();
@@ -639,7 +566,54 @@ uint64_t OwnKey(uint64_t id) {
     return h;
 }
 
-}  // namespace
+// A file to put bytes aside in while the forge is made (Windows deletes it once closed, also when the game is closed
+// in between).
+class Spill {
+public:
+    ~Spill() {
+        if (h_ != INVALID_HANDLE_VALUE) CloseHandle(h_);
+    }
+    bool Open(const std::wstring& path) {
+        h_ = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE,
+                         nullptr);
+        return h_ != INVALID_HANDLE_VALUE;
+    }
+    uint64_t Size() const { return size_; }
+    bool Write(const std::vector<uint8_t>& v) {
+        for (size_t p = 0; p < v.size();) {
+            const DWORD piece = static_cast<DWORD>(std::min(v.size() - p, kReadPiece));
+            OVERLAPPED o{};
+            o.Offset = static_cast<DWORD>(size_);
+            o.OffsetHigh = static_cast<DWORD>(size_ >> 32);
+            DWORD done = 0;
+            if (!WriteFile(h_, v.data() + p, piece, &done, &o) || done != piece) return false;
+            p += piece;
+            size_ += piece;
+        }
+        return true;
+    }
+    bool Read(uint64_t at, size_t n, uint8_t* out) const {
+        while (n) {
+            const DWORD piece = static_cast<DWORD>(std::min(n, kReadPiece));
+            OVERLAPPED o{};
+            o.Offset = static_cast<DWORD>(at);
+            o.OffsetHigh = static_cast<DWORD>(at >> 32);
+            DWORD got = 0;
+            if (!ReadFile(h_, out, piece, &got, &o) || got != piece) return false;
+            at += piece;
+            out += piece;
+            n -= piece;
+        }
+        return true;
+    }
+
+private:
+    HANDLE h_ = INVALID_HANDLE_VALUE;
+    uint64_t size_ = 0;
+};
+
+}  // namespace io
+using namespace io;
 
 bool ReadRecipe(const std::wstring& path, Recipe& out, std::string& error) {
     out = Recipe{};
@@ -1128,6 +1102,59 @@ Result Build(const Recipe& recipe, const Options& o) {
 
         open.clear();
 
+        // 3c. The mod skins: each converted on its own, its files put aside until the forge is written.
+        struct Spilled {
+            uint64_t id = 0, at = 0, size = 0;
+            std::vector<uint8_t> name;
+        };
+        std::vector<Spilled> spilled;
+        Spill spill;
+        std::map<uint64_t, std::vector<uint64_t>> modLoads;
+        std::vector<std::string> modReport;
+        size_t modForges = 0, modGameIds = 0;
+        if (o.mods && !o.mods->empty()) {
+            modforge::Context ctx;
+            ctx.game = o.game;
+            ctx.pythonIds = o.pythonIds;
+            ctx.ownKeys = !o.pythonIds;
+            std::vector<uint64_t> ids;
+            for (const GameForge& g : list) {  // every game file id (a forge of ours is made from these, not one of them)
+                if (!ForgeIds(g.path, ids)) continue;
+                if (std::any_of(ids.begin(), ids.end(), [](uint64_t id) { return OurId(id) || modforge::OurId(id); })) continue;
+                for (uint64_t id : ids) ctx.gameIds.Add(id);
+                ++modForges;
+            }
+            ctx.gameIds.Seal();
+            modGameIds = ctx.gameIds.Size();
+            auto pathOf = [&](const char* key) {
+                const auto it = forges.find(key);
+                return it == forges.end() ? std::wstring() : it->second->path;
+            };
+            modforge::ReadNames(ctx, pathOf(kSharedGroupKey), pathOf(kGreeceKey));
+            modforge::Begin(ctx);
+            if (!spill.Open(o.out + kSpillSuffix)) {
+                res.error = LastError("a file to put the mod skins aside in could not be made");
+                return res;
+            }
+            for (size_t i = 0; i < o.mods->size(); ++i) {
+                const ModSkinIn& m = (*o.mods)[i];
+                modforge::Converted c;
+                std::string why = "no files";
+                if (!m.source || !modforge::Convert(*m.source, m.heroLook, i, m.name, ctx, c, why)) {
+                    res.modsLeftOut.push_back({m.hero, m.name, why});
+                    continue;
+                }
+                for (modforge::OutFile& f : c.files) {
+                    spilled.push_back({f.id, spill.Size(), f.data.size(), std::move(f.name)});
+                    if (!spill.Write(f.data)) throw Fail{LastError("the mod skins could not be put aside while the forge is made")};
+                    std::vector<uint8_t>().swap(f.data);
+                }
+                for (const auto& [id, d] : c.loads) modLoads[id] = d;
+                res.mods.push_back({m.hero, m.name, c.look, c.keeps});
+                modReport.insert(modReport.end(), c.report.begin(), c.report.end());
+            }
+        }
+
         // 4. Failures spread to every copy that links a failed one.
         const size_t firstFailures = failOrder.size();
         std::unordered_map<uint64_t, std::vector<uint64_t>> linkers;
@@ -1212,6 +1239,7 @@ Result Build(const Recipe& recipe, const Options& o) {
                     ++fitEntries;
                 }
             }
+        for (const auto& [id, d] : modLoads) table[id] = Encode(d);
         const std::vector<uint8_t> tableBytes = WriteTable(table);
         std::vector<uint8_t> markerName = metaName;  // the marker: GlobalMetaFile's bytes under our own id and name
         {
@@ -1225,11 +1253,14 @@ Result Build(const Recipe& recipe, const Options& o) {
             uint64_t id;
             const std::vector<uint8_t>* data;
             const std::vector<uint8_t>* name;
+            const Spilled* spilled = nullptr;  // (data: none)
+            uint64_t Size() const { return spilled ? spilled->size : data->size(); }
         };
         std::vector<OutFile> files{{kMetaFile, &meta, &metaName}, {kPrefetch, &tableBytes, &tableName}, {kMarkerId, &meta, &markerName}};
         for (size_t i : kept) files.push_back({recipe.copies[i].id, &stored[i], &names[i]});
         for (const Fitted& x : fits)
             if (!x.stored.empty()) files.push_back({x.line->id, &x.stored, &x.name});
+        for (const Spilled& x : spilled) files.push_back({x.id, nullptr, &x.name, &x});
         const size_t n = files.size();
         const uint64_t namesAt = kIndexAt + kIndexRow * n;
         const uint64_t dataAt = (namesAt + kNameEntry * n + kDataAlign - 1) / kDataAlign * kDataAlign;
@@ -1250,12 +1281,12 @@ Result Build(const Recipe& recipe, const Options& o) {
         for (const OutFile& f : files) {
             Put64(front, at);
             Put64(front, f.id);
-            Put32(front, static_cast<uint32_t>(f.data->size()));
-            at += f.data->size();
+            Put32(front, static_cast<uint32_t>(f.Size()));
+            at += f.Size();
         }
         for (size_t i = 0; i < n; ++i) {
             std::vector<uint8_t> ne = *files[i].name;
-            Set32(ne.data() + 0x00, static_cast<uint32_t>(files[i].data->size()));
+            Set32(ne.data() + 0x00, static_cast<uint32_t>(files[i].Size()));
             Set32(ne.data() + 0x1C, i + 1 < n ? static_cast<uint32_t>(i + 1) : 0xFFFFFFFFu);  // next / previous entry
             Set32(ne.data() + 0x20, static_cast<uint32_t>(static_cast<int32_t>(i) - 1));
             Set32(ne.data() + 0x28, o.stamp);
@@ -1280,7 +1311,24 @@ Result Build(const Recipe& recipe, const Options& o) {
             }
         };
         write(front);
-        for (const OutFile& f : files) write(*f.data);
+        std::vector<uint8_t> piece;
+        for (const OutFile& f : files) {
+            if (!f.spilled) {
+                write(*f.data);
+                continue;
+            }
+            for (uint64_t p = 0; wrote && p < f.spilled->size;) {  // a mod skin's file, from where it was put aside
+                const size_t len = static_cast<size_t>(std::min<uint64_t>(f.spilled->size - p, kReadPiece));
+                piece.resize(len);
+                if (!spill.Read(f.spilled->at + p, len, piece.data())) {
+                    wrote = false;
+                    break;
+                }
+                write(piece);
+                p += len;
+            }
+        }
+        std::vector<uint8_t>().swap(piece);
         if (wrote) wrote = FlushFileBuffers(h) != 0;
         const std::string writeError = wrote ? "" : LastError("the new forge could not be written");
         CloseHandle(h);
@@ -1296,9 +1344,19 @@ Result Build(const Recipe& recipe, const Options& o) {
             std::vector<IndexRow> got;
             std::string bad;
             if (!back.Ok() || !ReadIndex(back, got) || got.size() != n) bad = "its index does not read back";
-            std::vector<uint8_t> v;
+            std::vector<uint8_t> v, w;
             for (size_t i = 0; bad.empty() && i < n; ++i) {
-                if (got[i].id != files[i].id || !back.Read(static_cast<uint64_t>(got[i].at), got[i].size, v) || v != *files[i].data)
+                if (files[i].spilled) {  // compared piece by piece with where it was put aside
+                    const Spilled& x = *files[i].spilled;
+                    bool same = got[i].id == x.id && got[i].size == x.size;
+                    for (uint64_t p = 0; same && p < x.size;) {
+                        const size_t k = static_cast<size_t>(std::min<uint64_t>(x.size - p, kReadPiece));
+                        w.resize(k);
+                        same = back.Read(static_cast<uint64_t>(got[i].at) + p, k, v) && spill.Read(x.at + p, k, w.data()) && v == w;
+                        p += k;
+                    }
+                    if (!same) bad = Hex(x.id) + " reads back different";
+                } else if (got[i].id != files[i].id || !back.Read(static_cast<uint64_t>(got[i].at), got[i].size, v) || v != *files[i].data)
                     bad = Hex(files[i].id) + " reads back different";
                 else if (files[i].id == kPrefetch) {
                     Table t;
@@ -1385,8 +1443,16 @@ Result Build(const Recipe& recipe, const Options& o) {
                 if (notFitted > kMaxFailureLines) res.report.push_back("  ... and " + std::to_string(notFitted - kMaxFailureLines) + " more");
             }
         }
+        if (o.mods && !o.mods->empty()) {
+            res.report.push_back("mod skins: " + std::to_string(res.mods.size()) + " of " + std::to_string(o.mods->size()) + " made (" +
+                                 std::to_string(spilled.size()) + " files; fresh ids checked against the " + std::to_string(modGameIds) + " file ids of " +
+                                 std::to_string(modForges) + " game forges)");
+            for (const ModSkinLeftOut& m : res.modsLeftOut) res.report.push_back("  left out: " + m.hero + ": " + m.name + " (" + m.why + ")");
+            for (const std::string& l : modReport) res.report.push_back("  " + l);
+        }
         res.report.push_back(std::string("load table: ") + baseKey + "'s " + std::to_string(baseEntries) + " entries + " +
-                             std::to_string(table.size() - baseEntries) + " new (" + std::to_string(fitEntries) + " for fitted meshes)");
+                             std::to_string(table.size() - baseEntries) + " new (" + std::to_string(fitEntries) + " for fitted meshes, " +
+                             std::to_string(modLoads.size()) + " for mod skins)");
     } catch (const std::bad_alloc&) {
         res.written = false;
         res.error = "out of memory";

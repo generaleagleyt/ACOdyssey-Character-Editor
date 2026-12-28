@@ -83,6 +83,7 @@ constexpr wchar_t kDefaultIni[] =
     L"EyeColour=0\r\n"
     L"EyeVariation=0\r\n"
     L"SkinColour=0\r\n"
+    L"SkinMarks=0\r\n"
     L"BodyType=0\r\n"
     L"Eyebrows=0\r\n"
     L"Eyeshadow=0\r\n"
@@ -92,8 +93,11 @@ constexpr wchar_t kDefaultIni[] =
     L"[Clothes]\r\n"
     L"; What each hero wears on the hips and legs: 0 = default, the game's (the shirt-skirt without torso armour; each\r\n"
     L"; torso armour its own skirt); 1 = nothing without torso armour; 2 = nothing, and no skirt with any torso armour;\r\n"
-    L"; 3 and on = the dresses of [KassandraDressList] / [AlexiosDressList] below (torso armours' skirts and outfits,\r\n"
-    L"; townsfolk's clothes, for Kassandra also women's dresses), worn with every torso armour. ...DressVersion: 0 = the\r\n"
+    L"; 3 and on = the dresses of [KassandraDressList] / [AlexiosDressList] below (for Kassandra women's dresses, then torso\r\n"
+    L"; armours' skirts and outfits and townsfolk's clothes), worn with every torso armour. The number is the place in that\r\n"
+    L"; list (Default = 0); ...DressName is the choice's name, kept by Character Editor: it decides when the list changes.\r\n"
+    L"; ShowNsfwDresses: 1 = the lists also have both heroes' two \"none\" choices and Kassandra's dresses that don't cover her\r\n"
+    L"; fully or clip through her, marked (NSFW); 0 = they are left out (one that was worn goes back to Default). ...DressVersion: 0 = the\r\n"
     L"; dress's own version for that hero; 1 and on = the dress's versions ([KassandraDressVersions] / [AlexiosDressVersions]:\r\n"
     L"; those of the chosen dress). ...Jewellery: 0 = none\r\n"
     L"; (the game's); 1 and on = the pieces of [KassandraJewelleryList] / [AlexiosJewelleryList], worn under any helmet.\r\n"
@@ -105,6 +109,7 @@ constexpr wchar_t kDefaultIni[] =
     L"AlexiosDressVersion=0\r\n"
     L"KassandraJewellery=0\r\n"
     L"AlexiosJewellery=0\r\n"
+    L"ShowNsfwDresses=0\r\n"
     L"\r\n"
     L"[Extras]\r\n"
     L"; 1 = the eagle (Ikaros, Phobos) lands on the hero's hand when the hero stands still for a while, as in the game;\r\n"
@@ -141,6 +146,7 @@ constexpr Setting kSettings[] = {
     {L"Look", L"EyeColour", Kind::Whole, 0, 999},
     {L"Look", L"EyeVariation", Kind::Whole, 0, 999},
     {L"Look", L"SkinColour", Kind::Whole, 0, 999},
+    {L"Look", L"SkinMarks", Kind::Whole, 0, 999},
     {L"Look", L"BodyType", Kind::Whole, 0, 999},
     {L"Look", L"Height", Kind::Whole, 0, 999},
     {L"Look", L"Eyebrows", Kind::Whole, 0, 999},
@@ -153,6 +159,7 @@ constexpr Setting kSettings[] = {
     {L"Clothes", L"AlexiosDressVersion", Kind::Whole, 0, 999},
     {L"Clothes", L"KassandraJewellery", Kind::Whole, 0, 999},
     {L"Clothes", L"AlexiosJewellery", Kind::Whole, 0, 999},
+    {L"Clothes", L"ShowNsfwDresses", Kind::Bool, 0, 1},
     {L"Clothes", L"ShirtColour", Kind::Whole, 0, 999},
     {L"Clothes", L"ShirtBrightness", Kind::Whole, 0, 999},
     {L"Clothes", L"ClothPart2", Kind::Whole, 0, 999},
@@ -170,6 +177,8 @@ constexpr wchar_t kSkinSection[] = L"Skins";
 constexpr wchar_t kOldSkinListSection[] = L"SkinList";  // 0.2.0's list for both heroes: removed
 constexpr const wchar_t* kSkinListSection[3] = {nullptr, L"AlexiosSkins", L"KassandraSkins"};
 constexpr wchar_t kOwnLookName[] = L"Own look";
+constexpr wchar_t kIniBackupSuffix[] = L".before-utf16";  // CharacterEditor.ini as it was before it was made UTF-16
+constexpr wchar_t kIniTempSuffix[] = L".hstmp";
 constexpr char kHeadingMark = '#';  // an entry of a hero's list starting with it is a heading (the Mod Menu 1.1.0's)
 constexpr const wchar_t* kHeroKey[3] = {nullptr, L"Alexios", L"Kassandra"};
 constexpr const wchar_t* kHeroNameKey[3] = {nullptr, L"AlexiosName", L"KassandraName"};
@@ -315,6 +324,64 @@ bool InUse(const Setting& s) {
     return cloth ? colours::kClothOffered : colours::kGearOffered;
 }
 
+// The ini as UTF-16 with a BOM, the form Windows' ini functions keep any name in (a skin's name in Greek, say): an ini
+// saved in another form (UTF-8, the system's code page: a text editor's choice) is turned into it, every line as it
+// was, the file before kept next to it. False = left as it is (logged).
+static bool MakeUtf16(const std::wstring& path) {
+    FILE* in = _wfopen(path.c_str(), L"rb");
+    if (!in) return false;
+    std::string bytes;
+    char buf[1 << 14];
+    for (size_t n; (n = std::fread(buf, 1, sizeof buf, in)) > 0;) bytes.append(buf, n);
+    std::fclose(in);
+    const auto* u = reinterpret_cast<const unsigned char*>(bytes.data());
+    if (bytes.size() >= 2 && u[0] == 0xFF && u[1] == 0xFE) return true;  // UTF-16 already
+    std::wstring text;
+    const char* form = nullptr;
+    if (bytes.size() >= 2 && u[0] == 0xFE && u[1] == 0xFF) {  // UTF-16, big-endian
+        form = "UTF-16 big-endian";
+        for (size_t i = 2; i + 1 < bytes.size(); i += 2) text += static_cast<wchar_t>(u[i] << 8 | u[i + 1]);
+    } else {
+        size_t from = 0;
+        if (bytes.size() >= 3 && u[0] == 0xEF && u[1] == 0xBB && u[2] == 0xBF) from = 3;
+        const char* p = bytes.data() + from;
+        const int n = static_cast<int>(bytes.size() - from);
+        int w = n ? MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, p, n, nullptr, 0) : 0;
+        UINT cp = CP_UTF8;
+        form = from ? "UTF-8 with a BOM" : "UTF-8";
+        if (n && w <= 0) {  // not UTF-8: the system's code page
+            cp = CP_ACP;
+            form = "the system's code page";
+            w = MultiByteToWideChar(cp, 0, p, n, nullptr, 0);
+        }
+        if (n && w <= 0) {
+            LOG("settings: %ls could not be read as text to make it UTF-16: left as it is", path.c_str());
+            return false;
+        }
+        text.resize(static_cast<size_t>(w));
+        if (n) MultiByteToWideChar(cp, cp == CP_UTF8 ? MB_ERR_INVALID_CHARS : 0, p, n, text.data(), w);
+    }
+    const std::wstring backup = path + kIniBackupSuffix, tmp = path + kIniTempSuffix;
+    if (!CopyFileW(path.c_str(), backup.c_str(), FALSE)) {
+        LOG("settings: %ls is %s, not UTF-16, but no copy of it could be kept (Windows error %lu): left as it is", path.c_str(), form, GetLastError());
+        return false;
+    }
+    FILE* out = _wfopen(tmp.c_str(), L"wb");
+    bool ok = out != nullptr;
+    if (out) {
+        const unsigned short bom = 0xFEFF;
+        ok = std::fwrite(&bom, 2, 1, out) == 1 && (text.empty() || std::fwrite(text.data(), sizeof(wchar_t), text.size(), out) == text.size());
+        ok = std::fclose(out) == 0 && ok;
+    }
+    if (!ok || !MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(tmp.c_str());
+        LOG("settings: %ls is %s, not UTF-16, and could not be made UTF-16 (Windows error %lu): left as it is", path.c_str(), form, GetLastError());
+        return false;
+    }
+    LOG("settings: %ls was %s: made UTF-16, every line kept (the file before: %ls)", path.c_str(), form, backup.c_str());
+    return true;
+}
+
 Settings Load(const std::wstring& path) {
     // First start: the default file, UTF-16 with a BOM (CREATE_NEW never replaces a file the player has).
     HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -327,6 +394,7 @@ Settings Load(const std::wstring& path) {
         CloseHandle(f);
         LOG("settings: wrote a new CharacterEditor.ini with the defaults");
     } else {
+        MakeUtf16(path);
         // A 0.5.0 test build's one Dress for both heroes (never released): becomes each hero's.
         const std::wstring old = Raw(path, L"Clothes", L"Dress");
         if (old != kMissing && Raw(path, L"Clothes", L"KassandraDress") == kMissing) {
@@ -350,6 +418,7 @@ Settings Load(const std::wstring& path) {
         else if (!_wcsicmp(s.key, L"ShowMessages")) c.showMessages = v != 0;
         else if (!_wcsicmp(s.key, L"SavesKeepChoices")) c.savesKeepChoices = v != 0;
         else if (!_wcsicmp(s.key, L"MessageSeconds")) c.messageSeconds = static_cast<float>(v);
+        else if (!_wcsicmp(s.key, L"ShowNsfwDresses")) c.showNsfwDresses = v != 0;
         else if (!_wcsicmp(s.key, L"KassandraDress")) c.kassandraDress.dress = static_cast<int>(v);
         else if (!_wcsicmp(s.key, L"KassandraDressVersion")) c.kassandraDress.version = static_cast<int>(v);
         else if (!_wcsicmp(s.key, L"AlexiosDress")) c.alexiosDress.dress = static_cast<int>(v);

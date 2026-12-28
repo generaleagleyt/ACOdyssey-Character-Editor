@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
+#include <deque>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -14,6 +15,7 @@
 
 #include "dlcforge.h"
 #include "log.h"
+#include "modforge.h"
 #include "startup.h"
 
 namespace dlcskins {
@@ -39,6 +41,25 @@ constexpr char kMsgFailed[] = "Character Editor could not make its DLC skins: %s
 constexpr char kMsgFitAll[] = " %zu pieces of armour and clothing now follow the body shapes.";
 constexpr char kMsgFitSome[] = " %zu of %zu pieces of armour and clothing follow the body shapes (DlcSkins.log says why).";
 constexpr char kMsgFitNone[] = " Armour and clothing could not be fitted to the body shapes (DlcSkins.log says why).";
+constexpr char kMsgModsMade[] = "Character Editor made these mod skins: %s.";
+constexpr char kMsgModsLeftOut[] = "Left out of the mod skins: %s (plugins\\CharacterEditor\\DlcSkins.log says why).";
+constexpr char kMsgModsRenamed[] = "A skin's name cannot hold = ; [ or ], so these are shown as: %s.";
+constexpr char kMsgMore[] = " and %zu more";
+constexpr char kMsgHeroAfter[] = "%s (%s)";  // a mod skin's name and its hero
+constexpr size_t kMaxMessageNames = 6;     // names in one message, at most
+
+// The mod skins (modforge.h): skin mods the player put into plugins\CharacterEditor\Mod skins, made into the forge.
+constexpr wchar_t kModFolderName[] = L"CharacterEditor\\Mod skins";   // in the plugins folder
+constexpr wchar_t kModListName[] = L"CharacterEditor\\ModSkins.txt";  // the mod skins made: the skins list reads it after Skins.txt
+constexpr wchar_t kSkinsListName[] = L"CharacterEditor\\Skins.txt";   // a mod skin may not take one of its names
+constexpr char kModBuilderVersion[] = "1";  // raise it when the mod skins come out as other bytes from the same files
+constexpr char kModHeading[] = "Mod skins";  // their heading in the heroes' lists
+constexpr char kOwnLookName[] = "Own look";  // the first entry of each hero's list (settings.cpp): not a skin's name
+constexpr char kWhyNotSkin[] = "not a skin mod: it holds no Kassandra or Alexios look (install it the usual way)";
+constexpr char kWhyNoName[] = "its name has nothing left once = ; [ ] and the like are taken out: rename it";
+constexpr char kWhyTaken[] = "another skin of %s has this name: rename the file or folder";
+constexpr char kWhyTooMany[] = "more than %zu mod skins";
+constexpr unsigned kAlexiosBit = 2, kKassandraBit = 4;  // a skins list section's heroes (skins.h: bit index = heroes::Hero)
 
 // The armour fit (armourfit.h): its list, and the switch in CharacterEditor.ini (read at start: the forge is made then).
 constexpr wchar_t kFitName[] = L"CharacterEditor\\ArmourFit.txt";  // in the plugins folder
@@ -46,12 +67,22 @@ constexpr wchar_t kIniName[] = L"CharacterEditor.ini";
 constexpr wchar_t kFitSection[] = L"Shapes", kFitKey[] = L"FitArmour";
 constexpr int kFitDefault = 1;
 
+constexpr char kTestExport[] = "SurvivalTest_GetHandle";        // the stand-in game's (TestHost) export
+constexpr wchar_t kTestGameVar[] = L"CHARACTEREDITOR_TEST_GAME";  // its test game folder
+
 std::once_flag g_once;
 std::unordered_set<unsigned long long> g_shown;  // the DLC looks Character Editor's forge holds
 std::unordered_map<unsigned long long, unsigned long long> g_gear[3];  // per hero (1 Alexios, 2 Kassandra): skin look -> gear look
 std::wstring g_statePath, g_recipePath;
 
 std::wstring GameDir() {
+    // The stand-in game (TestHost, test/run_all.py) names a test game folder: its own folder holds no game files.
+    // Never in the game: only an exe with the stand-in's export.
+    if (GetProcAddress(GetModuleHandleW(nullptr), kTestExport)) {
+        wchar_t test[MAX_PATH];
+        const DWORD n = GetEnvironmentVariableW(kTestGameVar, test, MAX_PATH);
+        if (n > 0 && n < MAX_PATH) return std::wstring(test, n);
+    }
     wchar_t path[MAX_PATH];
     const DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
     std::wstring p(path, n);
@@ -144,30 +175,55 @@ struct State {
     long long skins = -1, of = 0;  // -1: never made
     long long gears = 0, gearsOf = 0;  // the gear skins made / in the recipe
     long long fits = 0, fitsOf = 0;    // the gear meshes fitted / in the fit list
-    bool Forge() const { return skins > 0 || gears > 0 || fits > 0; }  // a forge was made
+    long long mods = 0, modsOf = 0;    // the mod skins made / wanted (the Mod skins folder's entries)
+    bool Forge() const { return skins > 0 || gears > 0 || fits > 0 || mods > 0; }  // a forge was made
 };
-std::string Get(const wchar_t* key) {
-    wchar_t b[1024];
-    GetPrivateProfileStringW(kStateSection, key, L"", b, 1024, g_statePath.c_str());
-    return Narrow(b);
+// The [Forge] keys of the state file, as written (UTF-8: a mod skin's name can be in the message).
+std::unordered_map<std::string, std::string> ReadKeys(const std::wstring& path) {
+    std::unordered_map<std::string, std::string> keys;
+    std::string bytes;
+    if (!ReadAll(path, bytes)) return keys;
+    if (bytes.size() >= 2 && static_cast<unsigned char>(bytes[0]) == 0xFF && static_cast<unsigned char>(bytes[1]) == 0xFE)  // saved as UTF-16
+        bytes = modforge::Utf8(std::wstring(reinterpret_cast<const wchar_t*>(bytes.data() + 2), (bytes.size() - 2) / 2));
+    else if (bytes.compare(0, 3, "\xEF\xBB\xBF") == 0)
+        bytes.erase(0, 3);
+    const std::string section = "[" + Narrow(kStateSection) + "]";
+    bool in = false;
+    for (size_t p = 0; p < bytes.size();) {
+        size_t e = bytes.find('\n', p);
+        if (e == std::string::npos) e = bytes.size();
+        std::string line = bytes.substr(p, e - p);
+        p = e + 1;
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (!line.empty() && line[0] == '[') {
+            in = !_stricmp(line.c_str(), section.c_str());
+            continue;
+        }
+        const size_t eq = line.find('=');
+        if (in && eq != std::string::npos && line[0] != ';') keys[line.substr(0, eq)] = line.substr(eq + 1);
+    }
+    return keys;
 }
 State ReadState() {
     State s;
     if (GetFileAttributesW(g_statePath.c_str()) == INVALID_FILE_ATTRIBUTES) return s;
-    s.fingerprint = Get(L"Fingerprint");
-    s.file = Get(L"File");
-    s.size = std::strtoull(Get(L"Size").c_str(), nullptr, 10);
-    s.time = std::strtoull(Get(L"Time").c_str(), nullptr, 10);
-    const std::string skins = Get(L"Skins");
-    s.skins = skins.empty() ? -1 : std::strtoll(skins.c_str(), nullptr, 10);
-    s.of = std::strtoll(Get(L"Of").c_str(), nullptr, 10);
-    s.gears = std::strtoll(Get(L"Gear").c_str(), nullptr, 10);
-    s.gearsOf = std::strtoll(Get(L"GearOf").c_str(), nullptr, 10);
-    s.fits = std::strtoll(Get(L"Fitted").c_str(), nullptr, 10);
-    s.fitsOf = std::strtoll(Get(L"FitOf").c_str(), nullptr, 10);
-    s.made = Get(L"Made");
-    s.error = Get(L"Error");
-    s.message = Get(L"Message");
+    auto k = ReadKeys(g_statePath);
+    auto num = [&](const char* key) { return std::strtoll(k[key].c_str(), nullptr, 10); };
+    s.fingerprint = k["Fingerprint"];
+    s.file = k["File"];
+    s.size = std::strtoull(k["Size"].c_str(), nullptr, 10);
+    s.time = std::strtoull(k["Time"].c_str(), nullptr, 10);
+    s.skins = k["Skins"].empty() ? -1 : num("Skins");
+    s.of = num("Of");
+    s.gears = num("Gear");
+    s.gearsOf = num("GearOf");
+    s.fits = num("Fitted");
+    s.fitsOf = num("FitOf");
+    s.mods = num("ModSkins");
+    s.modsOf = num("ModSkinsOf");
+    s.made = k["Made"];
+    s.error = k["Error"];
+    s.message = k["Message"];
     return s;
 }
 void WriteState(const State& s) {
@@ -179,9 +235,10 @@ void WriteState(const State& s) {
     std::fprintf(f,
                  "; Made by Character Editor: what its DLC skins forge was made from, so it is made again only when one of them changes.\r\n"
                  "; Delete this file to have it made again at the next start.\r\n[Forge]\r\nFingerprint=%s\r\nFile=%s\r\nSize=%llu\r\nTime=%llu\r\n"
-                 "Skins=%lld\r\nOf=%lld\r\nGear=%lld\r\nGearOf=%lld\r\nFitted=%lld\r\nFitOf=%lld\r\nMade=%s\r\nError=%s\r\nMessage=%s\r\n",
+                 "Skins=%lld\r\nOf=%lld\r\nGear=%lld\r\nGearOf=%lld\r\nFitted=%lld\r\nFitOf=%lld\r\nModSkins=%lld\r\nModSkinsOf=%lld\r\nMade=%s\r\n"
+                 "Error=%s\r\nMessage=%s\r\n",
                  s.fingerprint.c_str(), s.file.c_str(), static_cast<unsigned long long>(s.size), static_cast<unsigned long long>(s.time), s.skins, s.of,
-                 s.gears, s.gearsOf, s.fits, s.fitsOf, s.made.c_str(), s.error.c_str(), s.message.c_str());
+                 s.gears, s.gearsOf, s.fits, s.fitsOf, s.mods, s.modsOf, s.made.c_str(), s.error.c_str(), s.message.c_str());
     std::fclose(f);
 }
 void WriteReport(const std::wstring& path, const std::vector<std::string>& lines) {
@@ -189,6 +246,162 @@ void WriteReport(const std::wstring& path, const std::vector<std::string>& lines
     if (!f) return;
     for (const std::string& l : lines) std::fprintf(f, "%s\r\n", l.c_str());
     std::fclose(f);
+}
+
+// ---- The mod skins ----
+// The skin names of a skins list (Skins.txt, ModSkins.txt) per hero (1 Alexios, 2 Kassandra), cleaned as skins.cpp
+// cleans them.
+void ListNames(const std::wstring& path, std::vector<std::string> names[3]) {
+    std::string bytes;
+    if (!ReadAll(path, bytes)) return;
+    unsigned heroes = kAlexiosBit | kKassandraBit;
+    for (size_t p = 0; p < bytes.size();) {
+        size_t e = bytes.find('\n', p);
+        if (e == std::string::npos) e = bytes.size();
+        std::string line = bytes.substr(p, e - p);
+        p = e + 1;
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (line.empty() || line[0] == ';' || line[0] == '#' || !line.compare(0, 5, "keep ")) continue;
+        if (line[0] == '[') {
+            const std::string section = line.substr(1, line.find(']') - 1);
+            heroes = !_stricmp(section.c_str(), "Alexios") ? kAlexiosBit : !_stricmp(section.c_str(), "Kassandra") ? kKassandraBit : kAlexiosBit | kKassandraBit;
+            continue;
+        }
+        char* end = nullptr;
+        const unsigned long long id = std::strtoull(line.c_str(), &end, 16);
+        if (!id || !end || *end != ' ') continue;
+        std::string name;
+        for (const char* c = end + 1; *c; ++c)
+            if (static_cast<unsigned char>(*c) >= 32 && *c != '=' && *c != '[' && *c != ']' && *c != ';') name += *c;
+        while (!name.empty() && (name.front() == '#' || name.front() == ' ')) name.erase(0, 1);
+        if (name.empty()) continue;
+        if (heroes & kAlexiosBit) names[1].push_back(name);
+        if (heroes & kKassandraBit) names[2].push_back(name);
+    }
+}
+bool Has(const std::vector<std::string>& names, const std::string& name) {
+    for (const std::string& n : names)
+        if (modforge::SameName(n, name)) return true;
+    return false;
+}
+
+// What the Mod skins folder holds: the skins to make, and what is left out before making (and why).
+struct ModPlan {
+    std::deque<modforge::Source> sources;  // (the wants point into it)
+    std::vector<dlcforge::ModSkinIn> wants;
+    std::vector<dlcforge::ModSkinLeftOut> leftOut;
+    std::vector<std::string> renamed;  // names shown with other signs
+    std::vector<std::string> log;      // for the report
+    std::vector<std::string> inputs;   // for the fingerprint: each entry, its files, their sizes and times
+    size_t entries = 0;                // the folder's entries (but files ignored)
+};
+ModPlan PlanMods(const std::wstring& folder, const std::wstring& skinsList) {
+    ModPlan p;
+    std::vector<std::string> taken[3];
+    ListNames(skinsList, taken);
+    taken[1].push_back(kOwnLookName);
+    taken[2].push_back(kOwnLookName);
+    for (modforge::Source& s : modforge::Scan(folder)) {
+        const std::string raw = modforge::Utf8(s.name);
+        if (s.ignore) {
+            p.log.push_back("  " + raw + ": " + s.why);
+            continue;
+        }
+        ++p.entries;
+        std::string in = raw + "|" + s.why;
+        for (const modforge::SourceForge& g : s.forges) in += "|" + g.rel + "|" + std::to_string(g.size) + "|" + std::to_string(g.time);
+        p.inputs.push_back(in);
+        if (!s.why.empty()) {
+            p.leftOut.push_back({"", raw, s.why});
+            continue;
+        }
+        std::vector<uint64_t> looks;
+        std::string why;
+        if (!modforge::HeroLooks(s, looks, why)) {
+            p.leftOut.push_back({"", raw, why});
+            continue;
+        }
+        if (looks.empty()) {
+            p.leftOut.push_back({"", raw, kWhyNotSkin});
+            continue;
+        }
+        bool signs = false;
+        const std::string name = modforge::CleanName(s.name, signs);
+        if (name.empty()) {
+            p.leftOut.push_back({"", raw, kWhyNoName});
+            continue;
+        }
+        if (name != raw) p.log.push_back("  " + raw + ": shown as \"" + name + "\"" + (signs ? " (a name cannot hold = ; [ or ])" : ""));
+        if (signs) p.renamed.push_back(name);
+        p.sources.push_back(std::move(s));
+        for (uint64_t look : looks) {
+            const int h = look == modforge::kAlexiosLook ? 1 : 2;
+            const char* hero = h == 1 ? "Alexios" : "Kassandra";
+            char b[200];
+            if (Has(taken[h], name)) {
+                std::snprintf(b, sizeof b, kWhyTaken, hero);
+                p.leftOut.push_back({hero, name, b});
+            } else if (p.wants.size() >= modforge::kMaxSkins) {
+                std::snprintf(b, sizeof b, kWhyTooMany, modforge::kMaxSkins);
+                p.leftOut.push_back({hero, name, b});
+            } else {
+                taken[h].push_back(name);
+                p.wants.push_back({&p.sources.back(), look, hero, name});
+            }
+        }
+    }
+    return p;
+}
+
+// ModSkins.txt: the mod skins made, in the skins list's form (skins.cpp reads it after Skins.txt). None = no file.
+bool WriteModList(const std::wstring& path, const std::vector<dlcforge::ModSkinOut>& mods) {
+    if (mods.empty()) return DeleteFileW(path.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND;
+    FILE* f = _wfopen(path.c_str(), L"wb");
+    if (!f) return false;
+    std::fprintf(f,
+                 "; Made by Character Editor: the skins it made from the skin mods in plugins\\CharacterEditor\\Mod skins (made again\r\n"
+                 "; whenever they change: edits here are lost). <look file id> <name> per hero; keep: a skin's own shader files.\r\n");
+    for (const char* hero : {"Alexios", "Kassandra"}) {
+        bool any = false;
+        for (const dlcforge::ModSkinOut& m : mods) {
+            if (m.hero != hero) continue;
+            if (!any) std::fprintf(f, "[%s]\r\n# %s\r\n", hero, kModHeading);
+            any = true;
+            std::fprintf(f, "%llX %s\r\n", static_cast<unsigned long long>(m.look), m.name.c_str());
+        }
+    }
+    for (const dlcforge::ModSkinOut& m : mods)
+        for (const modforge::Keep& k : m.keeps)
+            std::fprintf(f, "keep %llX %08X for %llX %s\r\n", static_cast<unsigned long long>(k.id), k.cls, static_cast<unsigned long long>(m.look),
+                         k.label.c_str());
+    const bool ok = std::fflush(f) == 0;
+    std::fclose(f);
+    return ok;
+}
+
+std::string NameList(const std::vector<std::string>& names) {
+    std::string out;
+    for (size_t i = 0; i < names.size() && i < kMaxMessageNames; ++i) out += (i ? ", " : "") + names[i];
+    if (names.size() > kMaxMessageNames) {
+        char b[48];
+        std::snprintf(b, sizeof b, kMsgMore, names.size() - kMaxMessageNames);
+        out += b;
+    }
+    return out;
+}
+void AddSentence(std::string& msg, const char* format, const std::vector<std::string>& names) {
+    if (names.empty()) return;
+    const std::string list = NameList(names);
+    std::vector<char> b(std::strlen(format) + list.size() + 1);
+    std::snprintf(b.data(), b.size(), format, list.c_str());
+    while (!msg.empty() && msg.back() == ' ') msg.pop_back();
+    msg += (msg.empty() ? "" : " ") + std::string(b.data());
+}
+std::string WithHero(const std::string& name, const std::string& hero) {
+    if (hero.empty()) return name;
+    std::vector<char> b(name.size() + hero.size() + sizeof kMsgHeroAfter);
+    std::snprintf(b.data(), b.size(), kMsgHeroAfter, name.c_str(), hero.c_str());
+    return b.data();
 }
 
 // The looks the game will find: those of Character Editor's forge at `n` (0 = none), and the gear skins among them.
@@ -200,9 +413,13 @@ void Use(const std::wstring& game, int n) {
         return;
     }
     std::vector<uint64_t> ids;
+    size_t mods = 0;
     if (dlcforge::ForgeIds(game + L"\\" + PatchName(n), ids))
         for (uint64_t id : ids)
-            if (dlcforge::OurId(id) && id != dlcforge::kMarkerId) g_shown.insert(id);
+            if ((dlcforge::OurId(id) || modforge::OurId(id)) && id != dlcforge::kMarkerId) {
+                g_shown.insert(id);
+                mods += modforge::OurId(id) ? 1 : 0;
+            }
     dlcforge::Recipe recipe;
     std::string error;
     size_t gears = 0;
@@ -214,7 +431,7 @@ void Use(const std::wstring& game, int n) {
                 ++gears;
             }
         }
-    LOG("DLC skins: %ls holds %zu copies (%zu gear skins)", PatchName(n).c_str(), g_shown.size(), gears);
+    LOG("DLC skins: %ls holds %zu copies (%zu gear skins) and %zu files of mod skins", PatchName(n).c_str(), g_shown.size() - mods, gears, mods);
 }
 
 void Body(const std::wstring& game, const std::wstring& plugins, const char* version) {
@@ -253,11 +470,19 @@ void Body(const std::wstring& game, const std::wstring& plugins, const char* ver
     for (int n = current + 1; current && n < chain.end; ++n)
         LOG("DLC skins: %ls (another mod's) comes after Character Editor's %ls", PatchName(n).c_str(), PatchName(current).c_str());
 
+    // The mod skins: what the player put into the Mod skins folder (made there for them to find).
+    const std::wstring modFolder = plugins + kModFolderName, modListPath = plugins + kModListName;
+    CreateDirectoryW(modFolder.c_str(), nullptr);
+    ModPlan mods = PlanMods(modFolder, plugins + kSkinsListName);
+    if (mods.entries) LOG("DLC skins: %zu mod skin(s) in %ls (%zu left out before making)", mods.wants.size(), modFolder.c_str(), mods.leftOut.size());
+
     const std::wstring recipePath = plugins + kRecipeName;
     g_recipePath = recipePath;
     std::string recipeBytes;
-    if (!ReadAll(recipePath, recipeBytes)) {
-        LOG("DLC skins: no recipe (%ls): none made", recipePath.c_str());
+    const bool haveRecipe = ReadAll(recipePath, recipeBytes);
+    State old = ReadState();
+    if (!haveRecipe && !mods.entries && old.mods <= 0) {  // (mod skins made before and all gone: their forge goes)
+        LOG("DLC skins: no recipe (%ls) and no mod skins: none made", recipePath.c_str());
         Use(game, current);
         return;
     }
@@ -287,6 +512,13 @@ void Body(const std::wstring& game, const std::wstring& plugins, const char* ver
     fp.Add(recipeBytes);
     fp.Add(fitList ? fitBytes : std::string("no fit"));
     fp.Add(static_cast<uint64_t>(slot));
+    if (mods.entries) {  // (only then: a PC without mod skins keeps its forge)
+        fp.Add(std::string("mod skins ") + kModBuilderVersion);
+        std::string skinsBytes;
+        ReadAll(plugins + kSkinsListName, skinsBytes);  // (a mod skin may not take one of its names)
+        fp.Add(skinsBytes);
+        for (const std::string& in : mods.inputs) fp.Add(in);
+    }
     std::vector<std::wstring> oursPaths;
     for (int n : chain.ours) oursPaths.push_back(game + L"\\" + PatchName(n));
     size_t inputs = 0;
@@ -303,16 +535,16 @@ void Body(const std::wstring& game, const std::wstring& plugins, const char* ver
     char fpText[24];
     std::snprintf(fpText, sizeof fpText, "%016llX", static_cast<unsigned long long>(fp.h));
 
-    State old = ReadState();
     const std::wstring target = game + L"\\" + PatchName(slot);
     uint64_t size = 0, time = 0;
     const bool have = current && Attributes(target, size, time);
     const bool upToDate = old.fingerprint == fpText && old.error.empty() && old.skins >= 0 &&
                           (!old.Forge() ? chain.ours.empty()
-                                        : have && chain.ours.size() == 1 && old.file == Narrow(PatchName(slot)) && old.size == size && old.time == time);
+                                        : have && chain.ours.size() == 1 && old.file == Narrow(PatchName(slot)) && old.size == size && old.time == time) &&
+                          (old.mods <= 0 || GetFileAttributesW(modListPath.c_str()) != INVALID_FILE_ATTRIBUTES);
     if (upToDate) {
-        LOG("DLC skins: up to date (%lld of %lld skins, %lld of %lld gear skins, %lld of %lld meshes fitted; made %s from %zu forges)", old.skins,
-            old.of, old.gears, old.gearsOf, old.fits, old.fitsOf, old.made.c_str(), inputs);
+        LOG("DLC skins: up to date (%lld of %lld skins, %lld of %lld gear skins, %lld of %lld meshes fitted, %lld of %lld mod skins; made %s from %zu forges)",
+            old.skins, old.of, old.gears, old.gearsOf, old.fits, old.fitsOf, old.mods, old.modsOf, old.made.c_str(), inputs);
         Use(game, current);
         return;
     }
@@ -337,7 +569,14 @@ void Body(const std::wstring& game, const std::wstring& plugins, const char* ver
     std::string fitError;
     const bool fitting = fitList && dlcforge::ReadFitList(fitPath, fit, fitError);
     if (fitList && !fitting) report.push_back("armour fit: none: " + Narrow(fitPath) + ": " + fitError);
-    if (!dlcforge::ReadRecipe(recipePath, recipe, recipeError)) {
+    if (mods.entries) {
+        report.push_back("mod skins folder: " + std::to_string(mods.entries) + " entries, " + std::to_string(mods.wants.size()) + " skin(s) to make");
+        for (const std::string& l : mods.log) report.push_back(l);
+        for (const dlcforge::ModSkinLeftOut& m : mods.leftOut)
+            report.push_back("  left out: " + (m.hero.empty() ? std::string() : m.hero + ": ") + m.name + " (" + m.why + ")");
+    }
+    if (!haveRecipe) report.push_back("no recipe (" + Narrow(recipePath) + "): no DLC skins");
+    if (haveRecipe && !dlcforge::ReadRecipe(recipePath, recipe, recipeError)) {
         r.error = Narrow(recipePath) + ": " + recipeError;
     } else {
         const std::wstring tmp = target + kTempSuffix;
@@ -348,9 +587,10 @@ void Body(const std::wstring& game, const std::wstring& plugins, const char* ver
         o.out = tmp;
         o.stamp = static_cast<uint32_t>(std::time(nullptr));
         o.fit = fitting ? &fit : nullptr;
+        o.mods = mods.wants.empty() ? nullptr : &mods.wants;
         r = dlcforge::Build(recipe, o);
         if (fitList && !fitting) r.fitsOf = 1;  // (a list that could not be read: "could not be fitted")
-        if (r.written && (!r.looks.empty() || !r.gears.empty() || r.fits)) {
+        if (r.written && (!r.looks.empty() || !r.gears.empty() || r.fits || !r.mods.empty())) {
             const bool free = GetFileAttributesW(target.c_str()) == INVALID_FILE_ATTRIBUTES;
             if (!free && !IsOurs(target)) {
                 r.error = Narrow(PatchName(slot)) + " is another mod's now: left as it is";
@@ -360,11 +600,12 @@ void Body(const std::wstring& game, const std::wstring& plugins, const char* ver
                 r.error = b;
             }
         }
-        if (!r.error.empty() || (r.looks.empty() && r.gears.empty() && !r.fits)) DeleteFileW(tmp.c_str());
+        if (!r.error.empty() || (r.looks.empty() && r.gears.empty() && !r.fits && r.mods.empty())) DeleteFileW(tmp.c_str());
     }
     s.of = static_cast<long long>(recipe.skins.size());
     s.gearsOf = static_cast<long long>(recipe.gears.size());
     s.fitsOf = static_cast<long long>(r.fitsOf);
+    s.modsOf = static_cast<long long>(mods.entries);
     for (const std::string& l : r.report) report.push_back(l);
     int now = current;
     if (!r.error.empty()) {
@@ -372,6 +613,7 @@ void Body(const std::wstring& game, const std::wstring& plugins, const char* ver
         s.skins = old.skins;
         s.gears = old.gears;
         s.fits = old.fits;
+        s.mods = old.mods;
         s.file = old.file;
         report.push_back("NOT MADE: " + r.error + (current ? "; the forge made before stays" : ""));
         char b[512];
@@ -381,7 +623,7 @@ void Body(const std::wstring& game, const std::wstring& plugins, const char* ver
         // Character Editor's other forges (an old place) go; the one made is the only one.
         for (int n : chain.ours) {
             const std::wstring p = game + L"\\" + PatchName(n);
-            if ((n != slot || (r.looks.empty() && r.gears.empty() && !r.fits)) && IsOurs(p)) {
+            if ((n != slot || (r.looks.empty() && r.gears.empty() && !r.fits && r.mods.empty())) && IsOurs(p)) {
                 const bool gone = DeleteFileW(p.c_str()) != 0;
                 report.push_back((gone ? "removed Character Editor's old " : "could not remove Character Editor's old ") + Narrow(PatchName(n)));
             }
@@ -389,9 +631,26 @@ void Body(const std::wstring& game, const std::wstring& plugins, const char* ver
         s.skins = static_cast<long long>(r.looks.size());
         s.gears = static_cast<long long>(r.gears.size());
         s.fits = static_cast<long long>(r.fits);
+        s.mods = static_cast<long long>(r.mods.size());
+        // The mod skins' list (the names it had: which skins are new).
+        std::vector<std::string> before[3];
+        ListNames(modListPath, before);
+        if (!WriteModList(modListPath, r.mods)) {
+            report.push_back("could not write " + Narrow(modListPath) + ": the mod skins are not listed");
+            s.mods = 0;
+        }
+        std::vector<std::string> made, leftOut, renamed;  // (made and renamed: only the skins new in the list)
+        for (const dlcforge::ModSkinOut& m : r.mods) {
+            if (Has(before[m.hero == "Alexios" ? 1 : 2], m.name)) continue;
+            made.push_back(WithHero(m.name, m.hero));
+            if (Has(mods.renamed, m.name) && !Has(renamed, m.name)) renamed.push_back(m.name);
+        }
+        for (const auto* list : {&mods.leftOut, &r.modsLeftOut})
+            for (const dlcforge::ModSkinLeftOut& m : *list) leftOut.push_back(WithHero(m.name, m.hero));
         if (!s.Forge()) {
             now = 0;
             report.push_back("no skin could be made and no armour fitted: no forge");
+            AddSentence(s.message, kMsgModsLeftOut, leftOut);
         } else {
             now = slot;
             s.file = Narrow(PatchName(slot));
@@ -399,7 +658,9 @@ void Body(const std::wstring& game, const std::wstring& plugins, const char* ver
             report.push_back("wrote " + s.file + ": " + std::to_string(r.bytes) + " bytes");
             char b[320], f[200] = "";
             const bool changed = s.skins != old.skins || s.gears != old.gears || s.fits != old.fits || s.fitsOf != old.fitsOf;
-            if (changed && s.skins == s.of && s.gears == s.gearsOf)
+            if (changed && !s.of && !s.gearsOf)
+                b[0] = 0;  // (no recipe: mod skins only)
+            else if (changed && s.skins == s.of && s.gears == s.gearsOf)
                 std::snprintf(b, sizeof b, kMsgMade, static_cast<size_t>(s.skins), static_cast<size_t>(s.gears));
             else if (changed)
                 std::snprintf(b, sizeof b, kMsgSome, static_cast<size_t>(s.skins), static_cast<size_t>(s.of), static_cast<size_t>(s.gears),
@@ -411,6 +672,10 @@ void Body(const std::wstring& game, const std::wstring& plugins, const char* ver
                 else std::snprintf(f, sizeof f, "%s", kMsgFitNone);
             }
             s.message = std::string(b) + f;
+            while (!s.message.empty() && s.message.front() == ' ') s.message.erase(0, 1);
+            AddSentence(s.message, kMsgModsMade, s.mods ? made : std::vector<std::string>());
+            AddSentence(s.message, kMsgModsLeftOut, leftOut);
+            AddSentence(s.message, kMsgModsRenamed, s.mods ? renamed : std::vector<std::string>());
         }
     }
     char took[48];
@@ -456,7 +721,7 @@ void PrepareIn(const std::wstring& game, const std::wstring& plugins, const char
     });
 }
 
-bool Shown(unsigned long long look) { return !dlcforge::OurId(look) || g_shown.count(look) != 0; }
+bool Shown(unsigned long long look) { return !(dlcforge::OurId(look) || modforge::OurId(look)) || g_shown.count(look) != 0; }
 
 unsigned long long GearOf(int hero, unsigned long long look) {
     if (hero < 1 || hero > 2) return 0;
@@ -466,8 +731,12 @@ unsigned long long GearOf(int hero, unsigned long long look) {
 
 std::string TakeMessage() {
     if (g_statePath.empty()) return {};
-    const std::string m = Get(L"Message");
-    if (!m.empty()) WritePrivateProfileStringW(kStateSection, L"Message", L"", g_statePath.c_str());
+    State s = ReadState();
+    const std::string m = s.message;
+    if (!m.empty()) {
+        s.message.clear();
+        WriteState(s);
+    }
     return m;
 }
 

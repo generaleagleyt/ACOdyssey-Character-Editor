@@ -16,10 +16,14 @@
 //  4. a copy linking a failed copy fails too; a skin whose look failed is left out;
 //  5. the forge: DataPC_patch_01's header and GlobalMetaFile, the load table (PrefetchingFileInfos) of the chain
 //     forge before ours plus the copies' load lines, then the copies in the recipe's order; read back and checked.
+//  6. the mod skins (modforge.h), if any: each converted on its own (one that fails is left out, with why), after the
+//     copies and the fitted meshes in the forge, their load entries in the load table.
 // Files only: no game code is called. Any thread.
 #include <cstdint>
 #include <string>
 #include <vector>
+
+#include "modforge.h"
 
 namespace dlcforge {
 
@@ -89,12 +93,29 @@ std::vector<GameForge> GameForges(const std::wstring& game);
 // The file ids a forge holds (its index), in order. False = not readable as a forge.
 bool ForgeIds(const std::wstring& path, std::vector<uint64_t>& ids);
 
+// A mod skin to make (modforge.h): the files it is made from, the hero look it replaces, its name.
+struct ModSkinIn {
+    const modforge::Source* source = nullptr;
+    uint64_t heroLook = 0;
+    std::string hero, name;  // Alexios / Kassandra; UTF-8
+};
+struct ModSkinOut {
+    std::string hero, name;
+    uint64_t look = 0;                   // its look in the forge
+    std::vector<modforge::Keep> keeps;   // its shader files (loaded with it, never let go)
+};
+struct ModSkinLeftOut {
+    std::string hero, name, why;
+};
+
 struct Options {
     std::wstring game;    // the game folder
     int slot = 0;         // the chain number the forge is for (DataPC_patch_NN.forge, NN >= 2)
     std::wstring out;     // a new file (never overwritten)
     uint32_t stamp = 0;   // the name entries' time
     const FitList* fit = nullptr;  // the armour fit (null = none)
+    const std::vector<ModSkinIn>* mods = nullptr;  // the mod skins (null = none); skin i gets id block i
+    bool pythonIds = false;  // the mod skins' ids and names as make_skins_forge.py gives them (DlcForgeTool's byte check)
 };
 struct Result {
     bool written = false;          // the forge was written and read back as it should be
@@ -106,6 +127,8 @@ struct Result {
     uint64_t bytes = 0;
     size_t fits = 0, fitsOf = 0;   // gear meshes fitted / in the fit list
     size_t fittedCopies = 0;       // DLC copies of fit-list meshes, fitted too
+    std::vector<ModSkinOut> mods;           // the mod skins made
+    std::vector<ModSkinLeftOut> modsLeftOut;  // and those left out
 };
 Result Build(const Recipe& recipe, const Options& options);
 

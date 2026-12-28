@@ -32,7 +32,7 @@
 #include "bodyshape.h"
 #include "startup.h"
 
-#define CHARACTEREDITOR_VERSION "1.0.0"
+#define CHARACTEREDITOR_VERSION "1.1.0"
 
 namespace {
 
@@ -321,6 +321,7 @@ void Reload(bool fromSave = false) {
     skins::Choose(heroes::Hero::Alexios, g_cfg.skin[1], true);
     skins::Choose(heroes::Hero::Kassandra, g_cfg.skin[2], true);
     custom::Set(g_cfg.custom[1], g_cfg.custom[2]);
+    clothes::Sync(g_ini, g_cfg.showNsfwDresses, fromSave, g_cfg.alexiosDress, g_cfg.kassandraDress);
     clothes::Set(g_cfg.alexiosDress, g_cfg.kassandraDress);
     colours::Set(g_cfg.colours);
     eagle::Set(g_cfg.eagleLands);
@@ -450,7 +451,8 @@ DWORD WINAPI InitThread(LPVOID) {
     g_skinsList = dir + L"CharacterEditor\\Skins.txt";
     g_cfg = settings::Load(g_ini);
     colours::WriteLists(g_ini);
-    clothes::WriteLists(g_ini);
+    clothes::WriteLists(g_ini, g_cfg.showNsfwDresses);
+    clothes::Sync(g_ini, g_cfg.showNsfwDresses, true, g_cfg.alexiosDress, g_cfg.kassandraDress);
     clothes::Set(g_cfg.alexiosDress, g_cfg.kassandraDress);
     colours::Set(g_cfg.colours);
     eagle::Set(g_cfg.eagleLands);
@@ -463,7 +465,7 @@ DWORD WINAPI InitThread(LPVOID) {
 
     startup::HookSetupLock hookLock;
     if (!heroes::Install()) LOG("Character Editor is off; the key and the Mod Menu's button only say so");
-    if (!skins::Install(g_skinsList)) LOG("skins are off: every hero keeps their own look");
+    if (!skins::Install(g_skinsList, dir + L"CharacterEditor\\ModSkins.txt")) LOG("skins are off: every hero keeps their own look");
     editor::Install(dir + L"CharacterEditor\\Look.txt", g_ini);
     if (!bodyshape::Install()) LOG("the body shape sliders and bounce are off");
     eagle::Install();

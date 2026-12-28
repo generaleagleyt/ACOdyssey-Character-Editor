@@ -28,6 +28,13 @@ namespace {
 
 // ---- Tuning ------------------------------------------------------------------
 constexpr float kFontSize = 20.0f;
+constexpr float kBuiltInFontSize = 13.0f;  // ImGui's own font (ProggyClean), used when no font file is given
+constexpr float kBuiltInFallbackScale = 1.35f;  // the fallback's letters next to ProggyClean's: as tall as its own (ImGui
+                                                // sizes a merged font relative to the first; line height stays the first's)
+// Letters the font lacks (a name in Greek or Cyrillic, Latin letters beyond Latin-1): from the first of these fonts of
+// Windows (in its Fonts folder) that is there, merged in behind the font. ImGui 1.92 takes each letter from the first
+// font that has it, so the font's own letters stay as they were. (No Chinese, Japanese or Korean: not in these.)
+constexpr const wchar_t* kFallbackFonts[] = {L"segoeui.ttf", L"arial.ttf", L"tahoma.ttf"};
 constexpr int kMinWidth = 640, kMinHeight = 360;  // smaller windows are splash screens and helpers
 constexpr int kMaxSamples = 4;
 constexpr int kPresentSlot = 8, kResizeSlot = 13;  // IDXGISwapChain::Present / ResizeBuffers in the method table
@@ -246,13 +253,31 @@ bool InitImGui(IDXGISwapChain* swap) {
     io.IniFilename = nullptr;  // no imgui.ini next to the game
     io.LogFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange | ImGuiConfigFlags_NoMouse;
+    bool fontLoaded = false;
     if (!g_fontPath.empty() && GetFileAttributesW(g_fontPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
         char utf8[MAX_PATH * 3];
         WideCharToMultiByte(CP_UTF8, 0, g_fontPath.c_str(), -1, utf8, sizeof utf8, nullptr, nullptr);
-        if (io.Fonts->AddFontFromFileTTF(utf8, kFontSize)) LOG("overlay: font %ls", g_fontPath.c_str());
+        fontLoaded = io.Fonts->AddFontFromFileTTF(utf8, kFontSize) != nullptr;
+        if (fontLoaded) LOG("overlay: font %ls", g_fontPath.c_str());
         else LOG("overlay: could not load font %ls; using built-in", g_fontPath.c_str());
     } else if (!g_fontPath.empty()) {
         LOG("overlay: font file %ls not found; using built-in", g_fontPath.c_str());
+    }
+    if (!fontLoaded) io.Fonts->AddFontDefault();  // (what ImGui adds by itself when given none: here first, to merge into)
+    wchar_t fonts[MAX_PATH] = {};
+    const UINT n = GetWindowsDirectoryW(fonts, MAX_PATH);
+    for (const wchar_t* name : kFallbackFonts) {
+        if (!n || n >= MAX_PATH) break;
+        const std::wstring path = std::wstring(fonts, n) + L"\\Fonts\\" + name;
+        if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+        char utf8[MAX_PATH * 3];
+        WideCharToMultiByte(CP_UTF8, 0, path.c_str(), -1, utf8, sizeof utf8, nullptr, nullptr);
+        ImFontConfig merge;
+        merge.MergeMode = true;
+        if (io.Fonts->AddFontFromFileTTF(utf8, fontLoaded ? kFontSize : kBuiltInFontSize * kBuiltInFallbackScale, &merge)) {
+            LOG("overlay: letters the font lacks from %ls", path.c_str());
+            break;
+        }
     }
     if (!ImGui_ImplWin32_Init(g_hwnd) || !ImGui_ImplDX11_Init(g_device, g_context)) {
         LOG("overlay: ImGui backend init failed; overlay disabled");

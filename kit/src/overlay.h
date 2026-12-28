@@ -13,7 +13,8 @@ namespace overlay {
 
 // Hooks the swapchain and calls `drawFn(dt, window)` once per frame inside an ImGui frame (dt = seconds since the
 // last frame). `targetWindow` = the game window to draw on (nullptr = any real window of this process).
-// `fontPath` = a .ttf file (empty or missing = ImGui's built-in font).
+// `fontPath` = a .ttf file (empty or missing = ImGui's built-in font). Letters it lacks (Greek, Cyrillic, Latin beyond
+// Latin-1) are drawn from a font of Windows (Segoe UI, else Arial, else Tahoma); the font's own letters are unchanged.
 bool Install(HWND targetWindow, std::function<void(float dt, HWND hwnd)> drawFn, const std::wstring& fontPath);
 void Uninstall();
 

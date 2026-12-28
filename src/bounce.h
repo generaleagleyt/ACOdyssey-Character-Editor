@@ -6,7 +6,7 @@
 // chest and butt are firmer).
 //
 // Why our own. The heroes' bodies have no secondary motion at all (recorded live: her breast bones move only with
-// the animation). The skins that bounce (Honoka, Ayane) do it with an add-on skeleton: one bone 12 cm in front of the
+// the animation). The skin mods that bounce do it with an add-on skeleton: one bone 12 cm in front of the
 // chest on two ball joints (D835BD55), which the heroes' meshes have no weights for.
 //
 // How. Once a frame (render thread) the spring follows an anchor: the helper bone's posed place (the pose array,
@@ -50,6 +50,7 @@ struct Tuning {
     float sizeWeight = 1.0f;
     float inArmour = 1.0f;  // the breasts' bounce while a chest armour covers them (shapes::InChestArmour), 1 = as without
     float size[kGroups] = {1.0f, 1.0f, 1.0f};
+    bool on = true;  // false: no bounce at all, the values above kept (the body page's "Physics on")
 };
 // Any thread.
 void Set(int hero, const Tuning& t);

@@ -30,6 +30,7 @@ add_library(CharacterEditor SHARED
     src/tagtables.cpp
     src/crashnote.cpp
     src/dlcforge.cpp
+    src/modforge.cpp
     src/armourfit.cpp
     src/dlcskins.cpp
     src/bodyshape.cpp
@@ -44,7 +45,7 @@ set_target_properties(CharacterEditor PROPERTIES SUFFIX ".asi")
 
 # For the developer, not shipped: the DLC skins builder (src/dlcforge.cpp) run outside the game, to compare its forge
 # byte for byte with tools/build_dlc_forge.py's.
-add_executable(DlcForgeTool src/dlcforgetool.cpp src/dlcforge.cpp src/dlcskins.cpp src/armourfit.cpp)
+add_executable(DlcForgeTool src/dlcforgetool.cpp src/dlcforge.cpp src/modforge.cpp src/dlcskins.cpp src/armourfit.cpp)
 aco_kit_use(DlcForgeTool log startup)
 target_compile_definitions(DlcForgeTool PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
 target_compile_options(DlcForgeTool PRIVATE /W4 /utf-8)

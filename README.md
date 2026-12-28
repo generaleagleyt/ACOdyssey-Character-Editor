@@ -19,9 +19,10 @@ running, using the **Mod Menu**. You can:
 - Choose the dress and jewellery displayed with each armour set.
 - Reshape the body with sliders, with support for bounce, armour that follows the body's shape, and body presets.
 - Switch between Alexios and Kassandra on the same save while keeping your progress.
+- Wear custom skin mods as separate skin entries: put them into `plugins\CharacterEditor\Mod skins\` instead of the game folder.
 
 The plugin does not modify the game's original files. Appearance changes are applied in memory. Fate of Atlantis skins,
-gear-compatible skins, and fitted armour are assembled into a data file belonging to this mod on the player's PC.
+gear-compatible skins, mod skins, and fitted armour are assembled into a data file belonging to this mod on the player's PC.
 Each save can retain its own appearance settings.
 
 Character Editor is an `.asi` plugin for **Ultimate ASI Loader**. Its settings are stored in
@@ -155,6 +156,45 @@ only in that world. So Character Editor copies them, on the player's PC, into a 
   makes has a small marker record, `CharacterEditor_Forge`, 0xACE05FFFF0, never loaded), wherever it is: it keeps its number while every number before it is there, else it moves to the first free one.
   No other file is ever written.
 
+## Mod skins
+
+A skin mod is made for the game folder: its forge replaces a hero's own look, so the hero always wears it. Put into
+`plugins\CharacterEditor\Mod skins\` instead, it becomes a skin of its own, chosen in the lists and loaded on demand
+like the others, and the hero's own look stays the game's:
+
+- What a skin is: a `.forge` directly in the folder is one skin named after the file (`Bronze Huntress.forge`: "Bronze Huntress");
+  a folder is one skin named after the folder, made from every `.forge` in it and its sub-folders, whatever their names
+  (at most 64). The hero look its files hold (Kassandra `0x103E739C903`, Alexios `0x7C19C4ECE2`) says whose list it
+  joins; files holding both give a skin for each. An archive (`.zip`, `.7z`, `.rar`) is left out (to be unpacked
+  first); other files are ignored.
+- Names: up to 60 letters, in any language. The skins lists are UTF-8 and `CharacterEditor.ini` is UTF-16 (an ini
+  saved in another form is turned into UTF-16 at start, every line kept, the old file kept as
+  `CharacterEditor.ini.before-utf16`). The messages draw letters their font lacks from Segoe UI (the kit's overlay).
+  `=` `;` `[` `]` cannot be in a Mod Menu name: they become `-` `,` `(` `)`; a leading `#` and spaces and a trailing
+  `*` go. A name another skin of that hero already has (in `Skins.txt`, "Own look" or an earlier mod skin, case
+  ignored) is left out.
+- The conversion (`src\modforge.cpp`): the hero look and every record of the mod it links, breadth first (a record is
+  linked when its 8-byte id is in the other's decoded data), each under a new id of Character Editor's (0xACE0800000
+  up, 0x10000 per skin, its shader files from +0x8000), with the object ids inside them and its own name key. Object ids
+  that are the game's or an earlier skin's get new ones too. A file holding shader objects (`MaterialTemplate`
+  0xBCFB3C7A, `CompiledMaterialTemplateContainer` 0x7AF98A66) has them split into files of their own, listed as `keep`
+  lines (see "Character skins": the game must never unload them). Each new file gets its load line (the records of the
+  skin it links, then the game's).
+- Checks before it goes in: the stored chunks' checksums, the look naming itself, no id of a hero look left in any
+  file, every file's first object its own, and every link of the look's BuildTable a game file or one of the skin's
+  own (a mod made for another mod's files would show the character with pieces missing). A mod failing one is left
+  out.
+- When: with the DLC skins (above), into the same forge. The folder's entries, their files' names, sizes and times and
+  `Skins.txt` (for the names) are part of the fingerprint, so adding, removing or changing a mod makes the forge again
+  at the next start. `plugins\CharacterEditor\ModSkins.txt` lists the skins made, in the skins list's form
+  (`[Alexios]` / `[Kassandra]`, a "Mod skins" heading, `keep` lines), and the skins list is read with it after
+  `Skins.txt`. What was left out is in `DlcSkins.log` with why, and the player gets one message naming the skins made,
+  those left out and those renamed. Mod skins have no gear version (marked * in the lists).
+- The mod's files are only read, never changed or moved.
+- `DlcForgeTool.exe - --mod-skin NAME=<.forge or folder> --python-ids` writes the same files, byte for byte, as the skins
+  forge script `make_skins_forge.py --on-demand --skin NAME=...` for the same mods (checked with four skin mods,
+  alone and together).
+
 ## Character skins that wear the gear
 
 A hero's own look (Kassandra `0x103E739C903`, Alexios `0x7C19C4ECE2`) is one row of links: `<hero>_Body` (the body
@@ -208,6 +248,8 @@ options (heads and hair styles for women's or men's bodies) and each skin look's
 written into `CharacterEditor.ini` for the skin worn (`[LookHead]`...: "Skin's default" first), its values into
 `[Look]`, and each skin's choices into `[Look: <skin name>]` as tag names, so they survive list changes.
 
+Skin marks are the game's skin presets, the `SkinProperties_<nn>` tags of `ACD_CHS_SHR_SkinProperties` (the Isu skin, Tartarus ash and plague, a corpse's skin, wounds, scars and tattoos), set like any other tag. Some are offered for one body only: the scars and arm tattoos are men's meshes, and each body has its own Isu skin. A face whose look ignores skin colour (Kassandra's, Juno's, Layla's) keeps its own colour under them.
+
 **Close-up camera** (`src/lookcam.cpp`): the Mod Menu's `ModMenu_ShownPage` (API version 2) says when the Look page
 is shown during play. The camera's place is data, one `IdealOffsetData` object per camera situation (kit `camdata`),
 12 points each, the game's curve by the camera's tilt. The close-up writes one place, (0, -0.98, 0.05), into all 12
@@ -233,7 +275,7 @@ and rebuilds the hero. Both heroes build their pieces from the men's tables; for
 jewellery, Kassandra's outfit's link is pointed at the women's master (`ACD_CHF_Dress_MASTER`,
 `ACD_CHF_Vanity_MASTER`). Only the hero in play's choices are in memory; a switch puts the other's on before the
 game rebuilds the hero. The tables are shared with the mercenaries, so one built while a choice is on wears it too.
-The dress lists are `src\dress_list.h` (`tools\make_dress_list.py`).
+The dress lists are `src\dress_list.h` (`tools\make_dress_list.py`). `[Clothes] ShowNsfwDresses` decides which choices the lists show: off, both heroes' two "None" choices and Kassandra's revealing or clipping dresses are left out. A dress is kept by its name (`[Clothes] KassandraDressName`, `AlexiosDressName`) as well as its place, so a choice survives the list changing.
 
 The dress colour: ready-made sets replace the heroes' own set in `ACD_CHS_PLA_AlexiosKassandra_ColorSets`; a single
 colour writes a number of the character shader's 128-colour palette, and a brightness, into the rows of the heroes'
@@ -261,7 +303,7 @@ shares one set between all saves.
   skeleton's) are changed the way the skin under them is (`src\cloth_grid.h`: per 5 cm cell, the skin's share on each
   hip, thigh, knee, shin and belly bone).
 - Bounce (`src\bounce.cpp`): a damped spring per helper bone follows the bone's posed place carried into the world, so
-  running, jumping and turning move it; its lag, soft-limited per direction, is added to that bone's skinning matrix.
+  running, jumping and turning move it; its lag, soft-limited per direction, is added to that bone's skinning matrix. `[Bounce] On` and `[AlexiosBounce] On` ("Physics on") stop it per hero, keeping the bounce settings.
 - Armour that follows (`src\armourfit.cpp`): gear is tied to the skeleton's main bones, not the helper bones the sliders
   move, so it would not grow. When the forge is made (above), each mesh of `plugins\CharacterEditor\ArmourFit.txt`
   (ids and file names only, written by `tools\retie\make_fit_recipe.py`) is read as the game serves it now and re-tied

@@ -14,12 +14,16 @@ namespace {
 struct Key {
     const wchar_t* section;
     const wchar_t* key;
+    bool dropIfMissing = false;  // a loaded save's file without it: taken out of the ini too (not the current one kept)
 };
 // The settings that follow the save (plus every [Look: <skin>] section).
 constexpr Key kKeys[] = {{L"Skins", L"Alexios"},   {L"Skins", L"AlexiosName"},   {L"Skins", L"AlexiosGear"},
                          {L"Skins", L"Kassandra"}, {L"Skins", L"KassandraName"}, {L"Skins", L"KassandraGear"}, {L"Skins", L"AlexiosCustom"}, {L"Skins", L"KassandraCustom"},
                          {L"Clothes", L"KassandraDress"}, {L"Clothes", L"KassandraDressVersion"},
                          {L"Clothes", L"AlexiosDress"},   {L"Clothes", L"AlexiosDressVersion"},
+                         // The dresses' names (1.1.0): a save stored before them has numbers of 1.0.0's lists, which
+                         // clothes::Sync reads as such only when the name is missing.
+                         {L"Clothes", L"KassandraDressName", true}, {L"Clothes", L"AlexiosDressName", true},
                          {L"Clothes", L"KassandraJewellery"}, {L"Clothes", L"AlexiosJewellery"}};
 constexpr wchar_t kLookPrefix[] = L"Look: ";
 constexpr unsigned kMinSaveBytes = 65536;  // smaller reads and writes aren't saves (slot 1: the 8 KB profile file); as Survival
@@ -104,6 +108,7 @@ bool Restore(unsigned slot) {
     for (const Key& k : kKeys) {
         const std::wstring v = Value(file, k);
         if (v != kMissing) WritePrivateProfileStringW(k.section, k.key, v.c_str(), g_ini.c_str());
+        else if (k.dropIfMissing) WritePrivateProfileStringW(k.section, k.key, nullptr, g_ini.c_str());
     }
     for (const std::wstring& s : LookSections(g_ini)) WritePrivateProfileStringW(s.c_str(), nullptr, nullptr, g_ini.c_str());
     const std::vector<std::wstring> looks = LookSections(file);

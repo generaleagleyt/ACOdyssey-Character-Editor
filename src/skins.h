@@ -39,7 +39,8 @@ struct Heading {
 
 // Reads the skins list and finds the game's record lookup, loader request and keep-loaded release by their bytes
 // (the stand-in game's in TestHost). False = off (logged); a missing list is not an error (no skins installed).
-bool Install(const std::wstring& listPath);
+// modListPath: the mod skins Character Editor made at start (dlcskins.h; the same form), read after it ("" = none).
+bool Install(const std::wstring& listPath, const std::wstring& modListPath);
 bool Available();
 // The installed skins, in the list's order: choice 1 is the first (0 = the hero's own look).
 const std::vector<Skin>& List();

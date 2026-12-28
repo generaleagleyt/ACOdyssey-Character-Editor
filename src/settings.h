@@ -16,6 +16,7 @@ struct Settings {
     bool gear[3] = {};  // per hero: the skin wears the equipped gear (where it can)
     bool custom[3] = {};  // per hero: the own look is the custom one (custom.h), edited on the Look page
     clothes::Choice kassandraDress, alexiosDress;  // [Clothes] KassandraDress(+Version), ...Jewellery, AlexiosDress... (0.5.0): as clothes::Choice
+    bool showNsfwDresses = false;  // [Clothes] ShowNsfwDresses (1.1.0): the NSFW dresses and "none" choices in the lists
     bool savesKeepChoices = true;  // [General] SavesKeepChoices (0.5.0): each save keeps its own skins, looks and dress
     bool lookCloseUp = true;  // [Extras] LookCloseUp (0.5.0): the camera comes close while the Look page is shown
     bool eagleLands = true;   // [Extras] EagleLands (0.5.0): the eagle lands on the hand of a hero standing still

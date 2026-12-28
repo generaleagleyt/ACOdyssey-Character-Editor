@@ -59,7 +59,17 @@ constexpr uint32_t kVariations[] = {
 };
 // The page's lists.
 constexpr const wchar_t* kModeNames[kFirstDress] = {L"Default", L"None without torso armour", L"None, and no armour skirts"};
-constexpr const wchar_t* kGroupHeadings[] = {L"Armours' skirts and outfits", L"Townsfolk's clothes", L"Women's dresses"};
+constexpr const wchar_t* kGroupHeadings[] = {L"Armours' skirts and outfits", L"Townsfolk's clothes", L"Women's dresses"};  // by dl::Group
+// The groups' order in the lists (Kassandra's women's dresses first: user, 2026-12-28).
+constexpr dl::Group kGroupOrder[] = {dl::kWomen, dl::kArmour, dl::kTown};
+// NSFW (the Clothes page's "Show NSFW dresses", [Clothes] ShowNsfwDresses): both heroes' two "none" choices and Kassandra's
+// dresses that don't cover her fully or clip (dl::Dress::sfw false). Left out of the lists while it is off; marked so when on.
+constexpr wchar_t kNsfwMark[] = L" (NSFW)";
+// The ini keys: the menu's place in the list (the Mod Menu numbers a list's names by their place), and the choice's name,
+// which decides when the list may have changed (a start, a loaded save, the NSFW switch), as the skins' names do.
+constexpr const wchar_t* kDressKey[3] = {nullptr, L"AlexiosDress", L"KassandraDress"};
+constexpr const wchar_t* kDressNameKey[3] = {nullptr, L"AlexiosDressName", L"KassandraDressName"};
+constexpr wchar_t kNoValue[] = L"\x1";  // a key the ini doesn't have
 constexpr wchar_t kVersionDefault[] = L"Default";
 constexpr wchar_t kJewelNone[] = L"None";
 constexpr wchar_t kWomenJewelHeading[] = L"Women's jewellery";
@@ -101,6 +111,8 @@ Slot g_slot[2] = {{"dress"}, {"jewellery"}};
 
 Choice g_choice[3];                          // by heroes::Hero (0 unused)
 std::vector<int> g_dresses[3], g_jewels[3];  // each hero's lists: indices of dl::kDresses / dl::kJewels
+std::vector<int> g_view[3];                  // each hero's dress list as the menu shows it: per place, the choice (Choice::dress)
+int g_viewNsfw = -1;                         // the lists' "Show NSFW dresses" (-1: not made yet)
 int g_appliedKind = 0;                       // the dress memory holds, as Applied()
 std::wstring g_ini;                          // CharacterEditor.ini (for the version lists)
 std::wstring g_versionList[3];               // each hero's version list as last written
@@ -139,6 +151,55 @@ const dl::Dress* DressOf(heroes::Hero h, const Choice& c) {
     const int i = c.dress - kFirstDress;
     return i >= 0 && i < static_cast<int>(list.size()) ? &dl::kDresses[list[i]] : nullptr;
 }
+// Whether a choice (Choice::dress) is NSFW for hero index h (1 Alexios, 2 Kassandra).
+bool Nsfw(int h, int dress) {
+    if (dress == 1 || dress == 2) return true;
+    const int i = dress - kFirstDress;
+    return h == 2 && i >= 0 && i < static_cast<int>(g_dresses[h].size()) && !dl::kDresses[g_dresses[h][i]].sfw;
+}
+std::wstring Wide(const char* s) {
+    const int len = MultiByteToWideChar(CP_UTF8, 0, s, -1, nullptr, 0);
+    std::wstring w(len > 0 ? len - 1 : 0, L'\0');
+    if (len > 1) MultiByteToWideChar(CP_UTF8, 0, s, -1, w.data(), len);
+    return w;
+}
+// A choice's name (the list's, without the mark): what [Clothes] ...DressName keeps.
+std::wstring NameOf(int h, int dress) {
+    if (dress >= 0 && dress < kFirstDress) return kModeNames[dress];
+    const int i = dress - kFirstDress;
+    return i >= 0 && i < static_cast<int>(g_dresses[h].size()) ? Wide(dl::kDresses[g_dresses[h][i]].label) : std::wstring();
+}
+// The menu's lists in their order: Default, the two "none" (NSFW), then the dresses group by group (kGroupOrder).
+void MakeViews(bool nsfw) {
+    for (int h = 1; h <= 2; ++h) {
+        std::vector<int>& v = g_view[h];
+        v = {0};
+        if (nsfw) v.insert(v.end(), {1, 2});
+        for (dl::Group g : kGroupOrder)
+            for (int i = 0; i < static_cast<int>(g_dresses[h].size()); ++i)
+                if (dl::kDresses[g_dresses[h][i]].group == g && (nsfw || !Nsfw(h, kFirstDress + i))) v.push_back(kFirstDress + i);
+    }
+    g_viewNsfw = nsfw ? 1 : 0;
+}
+// [KassandraDressList] / [AlexiosDressList] from the views (the numbers after = are for the reader: the menu counts places).
+void WriteDressLists(const std::wstring& ini) {
+    const wchar_t* section[3] = {nullptr, L"AlexiosDressList", L"KassandraDressList"};
+    for (int h = 1; h <= 2; ++h) {
+        std::wstring list;
+        int group = -1, place = 0;
+        for (int d : g_view[h]) {
+            if (d >= kFirstDress && dl::kDresses[g_dresses[h][d - kFirstDress]].group != group) {
+                list += std::wstring(L"# ") + kGroupHeadings[group = dl::kDresses[g_dresses[h][d - kFirstDress]].group];
+                list.push_back(L'\0');
+            }
+            list += NameOf(h, d) + (Nsfw(h, d) ? kNsfwMark : L"") + L"=" + std::to_wstring(place++);
+            list.push_back(L'\0');
+        }
+        list.push_back(L'\0');
+        WriteList(section[h], list.c_str(), ini.c_str());
+    }
+}
+
 const dl::Jewel* JewelOf(heroes::Hero h, const Choice& c) {
     const std::vector<int>& list = g_jewels[Index(h)];
     const int i = c.jewel - 1;
@@ -526,14 +587,10 @@ void Set(const Choice& alexios, const Choice& kassandra) {
     }
 }
 
-void WriteLists(const std::wstring& ini) {
+void WriteLists(const std::wstring& ini, bool showNsfw) {
     MakeLists();
-    auto wide = [](const char* s) {
-        const int len = MultiByteToWideChar(CP_UTF8, 0, s, -1, nullptr, 0);
-        std::wstring w(len > 0 ? len - 1 : 0, L'\0');
-        if (len > 1) MultiByteToWideChar(CP_UTF8, 0, s, -1, w.data(), len);
-        return w;
-    };
+    MakeViews(showNsfw);
+    WriteDressLists(ini);
     auto put = [&](const wchar_t* section, const std::vector<std::wstring>& lines) {
         std::wstring list;
         for (const std::wstring& l : lines) {
@@ -544,23 +601,13 @@ void WriteLists(const std::wstring& ini) {
         WriteList(section, list.c_str(), ini.c_str());
     };
     for (const wchar_t* old : kOldLists) WritePrivateProfileStringW(old, nullptr, nullptr, ini.c_str());
-    const wchar_t* dressSection[3] = {nullptr, L"AlexiosDressList", L"KassandraDressList"};
     const wchar_t* jewelSection[3] = {nullptr, L"AlexiosJewelleryList", L"KassandraJewelleryList"};
     for (int h = 1; h <= 2; ++h) {
-        std::vector<std::wstring> lines;
-        for (int i = 0; i < kFirstDress; ++i) lines.push_back(std::wstring(kModeNames[i]) + L"=" + std::to_wstring(i));
-        int group = -1, n = kFirstDress;
-        for (int i : g_dresses[h]) {
-            if (dl::kDresses[i].group != group) lines.push_back(std::wstring(L"# ") + kGroupHeadings[group = dl::kDresses[i].group]);
-            lines.push_back(wide(dl::kDresses[i].label) + L"=" + std::to_wstring(n++));
-        }
-        put(dressSection[h], lines);
-        lines = {std::wstring(kJewelNone) + L"=0"};
-        int women = -1;
-        n = 1;
+        std::vector<std::wstring> lines = {std::wstring(kJewelNone) + L"=0"};
+        int women = -1, n = 1;
         for (int i : g_jewels[h]) {
             if (static_cast<int>(dl::kJewels[i].women) != women) lines.push_back(std::wstring(L"# ") + ((women = dl::kJewels[i].women) ? kWomenJewelHeading : kMenJewelHeading));
-            lines.push_back(wide(dl::kJewels[i].label) + L"=" + std::to_wstring(n++));
+            lines.push_back(Wide(dl::kJewels[i].label) + L"=" + std::to_wstring(n++));
         }
         put(jewelSection[h], lines);
     }
@@ -569,6 +616,52 @@ void WriteLists(const std::wstring& ini) {
         g_versionList[h].clear();
         WriteVersions(h, false);
     }
+}
+
+void Sync(const std::wstring& ini, bool showNsfw, bool nameWins, Choice& alexios, Choice& kassandra) {
+    MakeLists();
+    bool refresh = false;
+    if (g_viewNsfw != (showNsfw ? 1 : 0)) {  // the NSFW switch changed: other lists, other places (the names decide)
+        const bool before = g_viewNsfw >= 0;
+        MakeViews(showNsfw);
+        WriteDressLists(ini);
+        if (before) LOG("clothes: NSFW dresses %s", showNsfw ? "shown (marked NSFW)" : "left out of the lists");
+        nameWins = true;
+        refresh = before;
+    }
+    Choice* in[3] = {nullptr, &alexios, &kassandra};
+    for (int h = 1; h <= 2; ++h) {
+        Choice& c = *in[h];
+        const std::vector<int>& view = g_view[h];
+        wchar_t buf[256];
+        GetPrivateProfileStringW(L"Clothes", kDressNameKey[h], kNoValue, buf, 256, ini.c_str());
+        const std::wstring remembered = buf;
+        const int place = c.dress;
+        int dress = 0;
+        if (remembered == kNoValue) {  // a file from before the names (1.0.0): its number is the dress's own (every dress, in this order)
+            dress = place >= 0 && place <= DressCount(static_cast<heroes::Hero>(h)) ? place : 0;
+        } else if (nameWins) {
+            const int count = DressCount(static_cast<heroes::Hero>(h));
+            for (int d = 0; d <= count && !dress; ++d)
+                if (!_wcsicmp(NameOf(h, d).c_str(), remembered.c_str())) dress = d;
+            if (!dress && _wcsicmp(remembered.c_str(), kModeNames[0])) LOG("clothes: %s's dress \"%ls\" is not in the list: Default", h == 2 ? "Kassandra" : "Alexios", remembered.c_str());
+        } else {
+            dress = place >= 0 && place < static_cast<int>(view.size()) ? view[place] : 0;
+        }
+        if (!showNsfw && Nsfw(h, dress)) {
+            LOG("clothes: %s's dress \"%ls\" is NSFW and NSFW dresses are left out: Default", h == 2 ? "Kassandra" : "Alexios", NameOf(h, dress).c_str());
+            dress = 0;
+        }
+        const int now = static_cast<int>(std::find(view.begin(), view.end(), dress) - view.begin());
+        const std::wstring name = NameOf(h, dress);
+        if (now != place || name != remembered) {
+            WritePrivateProfileStringW(L"Clothes", kDressKey[h], std::to_wstring(now).c_str(), ini.c_str());
+            WritePrivateProfileStringW(L"Clothes", kDressNameKey[h], name.c_str(), ini.c_str());
+            refresh = refresh || now != place;
+        }
+        c.dress = dress;
+    }
+    if (refresh) editor::RefreshMenu();
 }
 
 void AfterLoadingScreen() {

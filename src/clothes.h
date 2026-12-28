@@ -43,10 +43,17 @@ struct Choice {
 constexpr int kFirstDress = 3;  // the first list number that is a dress
 void Set(const Choice& alexios, const Choice& kassandra);
 // The page's lists, written into CharacterEditor.ini at each start: [KassandraDressList], [AlexiosDressList] (Default, the
-// two "none", then the dresses under headings), [KassandraDressVersions], [AlexiosDressVersions] (Default, then the
+// two "none" with showNsfw, then the dresses under headings, women's first; Kassandra's NSFW ones only with showNsfw, marked), [KassandraDressVersions], [AlexiosDressVersions] (Default, then the
 // chosen dress's letters: written again when the dress changes), [KassandraJewelleryList], [AlexiosJewelleryList] (None,
 // then the pieces). Kassandra's lists also hold the women's pieces.
-void WriteLists(const std::wstring& ini);
+void WriteLists(const std::wstring& ini, bool showNsfw);
+// The menu's dress numbers are places in those lists ([Clothes] KassandraDress / AlexiosDress: the Mod Menu numbers a list's
+// names by their place); this turns them into the choices Set takes (Choice::dress: Default, the two "none", then the
+// dresses in dress_list.h's order, as 1.0.0 numbered them) and keeps each one's name in [Clothes] KassandraDressName /
+// AlexiosDressName. The name decides when nameWins (a start, a loaded save) and when showNsfw changed (the lists are made
+// again); a file without a name is from 1.0.0 and its number is the choice itself. An NSFW choice while showNsfw is off
+// becomes Default. Writes the place and name back when they changed (and refreshes the menu).
+void Sync(const std::wstring& ini, bool showNsfw, bool nameWins, Choice& alexios, Choice& kassandra);
 // The highest choice of each list (for the settings' ranges).
 int DressCount(heroes::Hero h);
 int VersionCount();

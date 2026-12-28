@@ -13,7 +13,10 @@ namespace links {
 namespace {
 
 // Tuning (found live 2026-12-23).
-constexpr intptr_t kLinkScan = 0x1000000; // how far from the object its links' holder is looked for (seen: up to 0x39E790)
+constexpr intptr_t kLinkScan = 0x10000000; // how far from the object its links' holder is looked for, on each side (seen: up
+                                            // to 0x39E790; Kassandra's template body +0x376FD80, game test 2026-12-28: at
+                                            // 16 MB her template's own dress stayed on). Nearest first: a far search only
+                                            // costs when it is far or missing (about 0.25 s for all 512 MB).
 constexpr size_t kScanBlock = 0x10000;    // bytes read at a time in that search
 constexpr uint32_t kHolderOne = 0x3F800000u;  // the holder: +8 holds 1.0f (outfits and looks alike)
 constexpr size_t kHolderLinks = 0x38;     // ... and +0x38 its list of link handles

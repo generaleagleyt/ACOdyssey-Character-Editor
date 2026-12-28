@@ -299,6 +299,10 @@ void Set(int hero, const Tuning& t) {
         std::lock_guard<std::mutex> lock(g_setLock);
         g_set[hero] = t;
     }
+    if (!t.on) {
+        LOG("bounce: %s: off (the bounce values are kept for when it is on again)", hero == 2 ? "Kassandra" : "Alexios");
+        return;
+    }
     LOG("bounce: %s: %s %.2f (firmness %.2f, settling %.2f, up and down %.2f, sideways %.2f), butt %.2f (firmness %.2f, settling %.2f, %s, "
         "thighs %.2f), tummy %.2f (firmness %.2f, settling %.2f); heavier when bigger %.2f",
         hero == 2 ? "Kassandra" : "Alexios", hero == 2 ? "breasts" : "chest", t.strength[Breasts], t.firmness[Breasts], t.settling[Breasts], t.upDown,
@@ -341,7 +345,7 @@ void Frame(uintptr_t ch, int hero) {
     }
     bool any = false;
     for (int g = 0; g < kGroups; ++g) any = any || g_cfg.strength[g] > 0;
-    if (!hero) any = false;
+    if (!hero || !g_cfg.on) any = false;
     uintptr_t holder = 0, pose = 0, arr = 0, skel = 0;
     if (!any || !ch || !Get(ch + kCharacterPose, holder) || !Get(holder + kHolderPose, pose) || !Get(pose + kPoseArray, arr) ||
         !Get(pose + kPoseSkeleton, skel) || !arr || !skel || !Indices(skel)) {

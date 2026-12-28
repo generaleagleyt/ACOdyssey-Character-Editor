@@ -10,6 +10,14 @@
 // what it was made from, and plugins\CharacterEditor\DlcSkins.log says what happened the last time it was made.
 //
 // The game starts twice (a short launcher copy first): the launcher copy makes it, the game then finds it made.
+//
+// The mod skins (2026-12-28): the same forge also holds the skins made from the skin mods the player put into
+// plugins\CharacterEditor\Mod skins (a .forge = one skin named after the file; a folder = one skin named after the folder,
+// from all its .forge files), under ids of Character Editor's own (modforge.h), so the game's own looks stay as they
+// are. The hero look in a mod's files says whose list the skin joins (both heroes': a skin for each).
+// plugins\CharacterEditor\ModSkins.txt lists the skins made (skins.cpp reads it after Skins.txt); the folder's files,
+// sizes and times are part of what the forge is made from. A mod that could not be made is left out: DlcSkins.log
+// says why, and the player is told once.
 #include <string>
 
 namespace dlcskins {

@@ -73,14 +73,15 @@ constexpr ULONGLONG kSlowLoadMs = 2000;       // a load taking longer than this 
 constexpr ULONGLONG kReleaseLogMs = 5000;     // a let-go skin's state is logged this long after (did the game unload it?)
 // A skin no hero wears is let go only once the game has reported the rebuild that took it off as finished
 // (PlayerVisualSwapCompleteEvent, SwapFinished()), and this long after that report and after it came off: game test 14
-// (2026-12-18) froze the game (43 GB of memory) when Lara was let go in the same frame the rebuild that took her off
-// was asked for, before the game had finished it; Layla, let go the same way, was unloaded without trouble.
+// (2026-12-18) froze the game (43 GB of memory) when a mod skin was let go in the same frame the rebuild that took it off
+// was asked for, before the game had finished it; another mod skin, let go the same way, was unloaded without trouble.
 constexpr ULONGLONG kLetGoAfterSwapMs = 3000;
 // A rebuild the game has not reported finished this long after it was asked for is taken as finished (logged).
 constexpr ULONGLONG kSwapReportWaitMs = 15000;
 constexpr size_t kMaxSkins = 500;             // lines read from the skins list
-constexpr size_t kMaxNameChars = 60;          // a skin's name is cut here
-constexpr size_t kMaxPins = 64;               // "keep" lines read from the skins list
+constexpr size_t kMaxNameChars = 60;          // a skin's name is cut here (letters: a name may be in any language, UTF-8)
+constexpr size_t kMaxLineBytes = 4 * kMaxNameChars;  // a name's bytes read, at most (then cut by letters)
+constexpr size_t kMaxPins = 1024;             // "keep" lines read from the skins lists (the mod skins' shaders too: up to 128 skins)
 constexpr size_t kMaxHeadings = 64;           // "# <text>" lines read from the skins list
 constexpr wchar_t kRebuildNoteName[] = L"Rebuilding.txt";  // next to the skins list: a skin rebuild in progress
 constexpr char kHeadingMark = '#';            // a skins list line starting with it is a heading (so a name may not)
@@ -128,8 +129,8 @@ struct State {
 // for (the skin is put on only once all of them are loaded) and never let go once asked for. Two kinds:
 // - the skin's own shader (a material template, and its compiled shader). The game keeps all of its own shaders loaded
 //   (in its shared and DX11 files; none was seen loading or unloading in game test 12), while it unloads meshes,
-//   textures and materials all the time. Letting go of Lara, whose look carried its author's own shader, froze the game
-//   (memory growing to 51 GB) in tests 14 and 15 (2026-12-18); Ayane, with more pieces but no shader of her own,
+//   textures and materials all the time. Letting go of a mod skin whose look carried its author's own shader froze the game
+//   (memory growing to 51 GB) in tests 14 and 15 (2026-12-18); another, with more pieces but no shader of its own,
 //   unloaded cleanly. The skin tool puts such pieces in files of their own.
 // - pieces of a game look that nothing loads with it in Greece: those only its own world's load lists name (Isu
 //   noble's belt-rope and necklace skeletons, ear piece; make_game_skins.py writes these lines), and records a file
@@ -318,6 +319,16 @@ void ClearRebuildNote() {
     if (!g_notePath.empty()) DeleteFileW(g_notePath.c_str());
 }
 
+// s cut after `letters` letters (UTF-8: a letter's bytes stay together).
+std::string Cut(const std::string& s, size_t letters) {
+    size_t i = 0;
+    for (size_t n = 0; i < s.size(); ++i) {
+        if ((static_cast<unsigned char>(s[i]) & 0xC0) == 0x80) continue;  // (a letter's later bytes)
+        if (n++ == letters) break;
+    }
+    return s.substr(0, i);
+}
+
 void ReadRebuildNote() {
     g_crash = {};
     FILE* f = g_notePath.empty() ? nullptr : _wfopen(g_notePath.c_str(), L"rb");
@@ -328,7 +339,8 @@ void ReadRebuildNote() {
     if (std::fgets(line, sizeof line, f) && std::sscanf(line, "%d %llx %n", &h, &look, &at) >= 2 && h >= 1 && h <= 2 && look) {
         g_crash.hero = h;
         g_crash.look = look;
-        for (const char* c = line + at; *c && *c != '\r' && *c != '\n' && g_crash.name.size() < kMaxNameChars; ++c) g_crash.name += *c;
+        for (const char* c = line + at; *c && *c != '\r' && *c != '\n' && g_crash.name.size() < kMaxLineBytes; ++c) g_crash.name += *c;
+        g_crash.name = Cut(g_crash.name, kMaxNameChars);
         LOG("skins: the game closed while %s was putting on %s (look %llX) last time: its rebuild was never reported finished",
             heroes::Name(static_cast<heroes::Hero>(h)), g_crash.name.c_str(), look);
     } else {
@@ -552,9 +564,76 @@ void FindLoader(HMODULE exe) {
         hookedRelease ? " (hooked by another plugin)" : "");
 }
 
+// A skins list's skins, headings and keep lines, added to those read before. False = no such file.
+bool ReadList(const std::wstring& listPath, size_t& hidden) {
+    FILE* f = _wfopen(listPath.c_str(), L"rb");
+    if (!f) return false;
+    const size_t had = g_list.size();
+    char line[512];
+    unsigned heroes = kBothHeroes;  // the section the lines are in (before any: both)
+    while (g_list.size() < kMaxSkins && std::fgets(line, sizeof line, f)) {
+        if (line[0] == ';') continue;
+        if (line[0] == kHeadingMark) {  // a heading of this section's heroes' lists
+            std::string text;
+            for (const char* c = line + 1; *c && *c != '\r' && *c != '\n'; ++c)
+                if (static_cast<unsigned char>(*c) >= 32 && *c != '=' && *c != '[' && *c != ']' && *c != ';' && text.size() < kMaxLineBytes)
+                    text += *c;
+            text = Cut(text, kMaxNameChars);
+            while (!text.empty() && text.front() == ' ') text.erase(0, 1);
+            while (!text.empty() && text.back() == ' ') text.pop_back();
+            if (g_headings.size() < kMaxHeadings) g_headings.push_back({g_list.size(), heroes, text});
+            continue;
+        }
+        if (line[0] == '[') {  // [Alexios], [Kassandra] or [Both]
+            std::string section(line + 1);
+            section = section.substr(0, section.find(']'));
+            heroes = !_stricmp(section.c_str(), "Alexios") ? kAlexiosOnly : !_stricmp(section.c_str(), "Kassandra") ? kKassandraOnly : kBothHeroes;
+            if (heroes == kBothHeroes && _stricmp(section.c_str(), "Both"))
+                LOG("skins: [%s] in the skins list is not [Alexios], [Kassandra] or [Both]: its skins are for both", section.c_str());
+            continue;
+        }
+        if (!std::strncmp(line, "keep ", 5)) {  // keep <file id> <class> for <look file id> <label>
+            Pin p;
+            int at = 0;
+            if (std::sscanf(line + 5, "%llx %x for %llx %n", &p.id, &p.cls, &p.look, &at) < 3 || !p.id || !p.look) {
+                LOG("skins: a keep line that is not \"keep <file id> <class> for <look file id> <label>\": left out");
+                continue;
+            }
+            for (const char* c = line + 5 + at; *c && *c != '\r' && *c != '\n'; ++c)
+                if (static_cast<unsigned char>(*c) >= 32 && p.label.size() < kMaxNameChars) p.label += *c;
+            if (p.label.empty()) p.label = "shader";
+            if (g_pins.size() < kMaxPins) g_pins.push_back(p);
+            else LOG("skins: more than %zu keep lines: keep %llX left out", kMaxPins, static_cast<unsigned long long>(p.id));
+            continue;
+        }
+        char* end = nullptr;
+        const unsigned long long id = std::strtoull(line, &end, 16);
+        if (!id || !end || *end != ' ') continue;
+        if (!dlcskins::Shown(id)) {  // a DLC or mod skin that could not be made on this PC
+            ++hidden;
+            continue;
+        }
+        std::string name = end + 1;
+        while (!name.empty() && (name.back() == '\n' || name.back() == '\r' || name.back() == ' ')) name.pop_back();
+        std::string clean;  // a name the ini and the Mod Menu can hold
+        for (char c : name)
+            if (static_cast<unsigned char>(c) >= 32 && c != '=' && c != '[' && c != ']' && c != ';') clean += c;
+        while (!clean.empty() && (clean.front() == kHeadingMark || clean.front() == ' ')) clean.erase(0, 1);  // else a heading
+        clean = Cut(clean, kMaxNameChars);
+        while (!clean.empty() && clean.back() == ' ') clean.pop_back();
+        if (clean.empty()) continue;
+        const std::string base = Cut(clean, kMaxNameChars - 5);
+        for (int n = 2; Taken(clean, heroes); ++n) clean = base + " (" + std::to_string(n) + ")";  // names must differ
+        g_list.push_back({id, clean, heroes});
+    }
+    std::fclose(f);
+    LOG("skins: %zu skin(s) in %ls", g_list.size() - had, listPath.c_str());
+    return true;
+}
+
 }  // namespace
 
-bool Install(const std::wstring& listPath) {
+bool Install(const std::wstring& listPath, const std::wstring& modListPath) {
     g_list.clear();
     g_pins.clear();
     for (auto& v : g_gearIndex) v.clear();
@@ -562,65 +641,11 @@ bool Install(const std::wstring& listPath) {
     const size_t slash = listPath.find_last_of(L"\\/");
     g_notePath = (slash == std::wstring::npos ? std::wstring() : listPath.substr(0, slash + 1)) + kRebuildNoteName;
     ReadRebuildNote();
-    if (FILE* f = _wfopen(listPath.c_str(), L"rb")) {
-        char line[512];
-        unsigned heroes = kBothHeroes;  // the section the lines are in (before any: both)
-        size_t hidden = 0;
-        while (g_list.size() < kMaxSkins && std::fgets(line, sizeof line, f)) {
-            if (line[0] == ';') continue;
-            if (line[0] == kHeadingMark) {  // a heading of this section's heroes' lists
-                std::string text;
-                for (const char* c = line + 1; *c && *c != '\r' && *c != '\n'; ++c)
-                    if (static_cast<unsigned char>(*c) >= 32 && *c != '=' && *c != '[' && *c != ']' && *c != ';' && text.size() < kMaxNameChars)
-                        text += *c;
-                while (!text.empty() && text.front() == ' ') text.erase(0, 1);
-                while (!text.empty() && text.back() == ' ') text.pop_back();
-                if (g_headings.size() < kMaxHeadings) g_headings.push_back({g_list.size(), heroes, text});
-                continue;
-            }
-            if (line[0] == '[') {  // [Alexios], [Kassandra] or [Both]
-                std::string section(line + 1);
-                section = section.substr(0, section.find(']'));
-                heroes = !_stricmp(section.c_str(), "Alexios") ? kAlexiosOnly : !_stricmp(section.c_str(), "Kassandra") ? kKassandraOnly : kBothHeroes;
-                if (heroes == kBothHeroes && _stricmp(section.c_str(), "Both"))
-                    LOG("skins: [%s] in the skins list is not [Alexios], [Kassandra] or [Both]: its skins are for both", section.c_str());
-                continue;
-            }
-            if (!std::strncmp(line, "keep ", 5)) {  // keep <file id> <class> for <look file id> <label>
-                Pin p;
-                int at = 0;
-                if (std::sscanf(line + 5, "%llx %x for %llx %n", &p.id, &p.cls, &p.look, &at) < 3 || !p.id || !p.look) {
-                    LOG("skins: a keep line that is not \"keep <file id> <class> for <look file id> <label>\": left out");
-                    continue;
-                }
-                for (const char* c = line + 5 + at; *c && *c != '\r' && *c != '\n'; ++c)
-                    if (static_cast<unsigned char>(*c) >= 32 && p.label.size() < kMaxNameChars) p.label += *c;
-                if (p.label.empty()) p.label = "shader";
-                if (g_pins.size() < kMaxPins) g_pins.push_back(p);
-                continue;
-            }
-            char* end = nullptr;
-            const unsigned long long id = std::strtoull(line, &end, 16);
-            if (!id || !end || *end != ' ') continue;
-            if (!dlcskins::Shown(id)) {  // a DLC skin that could not be made on this PC
-                ++hidden;
-                continue;
-            }
-            std::string name = end + 1;
-            while (!name.empty() && (name.back() == '\n' || name.back() == '\r' || name.back() == ' ')) name.pop_back();
-            std::string clean;  // a name the ini and the Mod Menu can hold
-            for (char c : name)
-                if (static_cast<unsigned char>(c) >= 32 && c != '=' && c != '[' && c != ']' && c != ';') clean += c;
-            while (!clean.empty() && (clean.front() == kHeadingMark || clean.front() == ' ')) clean.erase(0, 1);  // else a heading
-            if (clean.size() > kMaxNameChars) clean.resize(kMaxNameChars);
-            if (clean.empty()) continue;
-            const std::string base = clean.substr(0, kMaxNameChars - 5);
-            for (int n = 2; Taken(clean, heroes); ++n) clean = base + " (" + std::to_string(n) + ")";  // names must differ
-            g_list.push_back({id, clean, heroes});
-        }
-        std::fclose(f);
-        LOG("skins: %zu skin(s) in %ls", g_list.size(), listPath.c_str());
-        if (hidden) LOG("skins: %zu DLC skin(s) left out: not made on this PC (plugins\\CharacterEditor\\DlcSkins.log says why)", hidden);
+    size_t hidden = 0;
+    const bool haveList = ReadList(listPath, hidden);
+    const bool haveMods = !modListPath.empty() && ReadList(modListPath, hidden);  // the mod skins (made at start: dlcskins.h)
+    if (haveList || haveMods) {
+        if (hidden) LOG("skins: %zu DLC or mod skin(s) left out: not made on this PC (plugins\\CharacterEditor\\DlcSkins.log says why)", hidden);
         size_t head = 0;
         for (size_t i = 0; i <= g_list.size(); ++i) {
             for (; head < g_headings.size() && g_headings[head].before == i; ++head)
